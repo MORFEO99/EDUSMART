@@ -30,7 +30,7 @@ urlpatterns = [
     path('api/tareas/<int:pk>/presentar/', api_views.api_presentar_tarea, name='api_presentar_tarea'),
 
     # 4. Entregas y Calificaciones
-    path('api/tareas/<int:pk>/entregas/', api_views.api_tarea_entregas, name='api_tarea_entregas'),
+    path('api/tareas/<int:tarea_id>/nota/', api_views.api_actualizar_nota_tarea, name='api_actualizar_nota_tarea'),
     path('api/entregas/<int:pk>/calificar/', api_views.api_calificar_entrega, name='api_calificar_entrega'),
     path('api/entregas/<int:pk>/devolver/', api_views.api_devolver_entrega, name='api_devolver_entrega'),
     path('api/tareas/<int:pk>/reentregar/', api_views.api_reentregar_tarea, name='api_reentregar_tarea'),
