@@ -881,6 +881,8 @@ def api_tareas_espacio(request, espacio_id):
 
                     cal = {
 
+                        'id': entrega.calificacion.id,
+
                         'nota': entrega.calificacion.nota,
 
                         'retroalimentacion': retro_obj.comentario if retro_obj else '',
@@ -1588,7 +1590,7 @@ def _build_student_list_excel(espacio, tareas):
         estudiantes = list(Estudiante.objects.all().select_related('usuario'))
 
     all_entregas = {}
-    for e in Entrega.objects.filter(tarea__espacio=espacio).select_related('calificacion'):
+    for e in Entrega.objects.filter(tarea__espacio=espacio).select_related('calificacion', 'calificacion__retroalimentacion'):
         all_entregas[(e.estudiante_id, e.tarea_id)] = e
 
     for est in estudiantes:
@@ -1610,19 +1612,39 @@ def _build_student_list_excel(espacio, tareas):
 
                 entregas_count += 1
 
-                nota = entrega.calificacion.nota if hasattr(entrega, 'calificacion') else None
+                cal_obj = getattr(entrega, 'calificacion', None)
+                nota = cal_obj.nota if cal_obj else None
+                retro_obj = getattr(cal_obj, 'retroalimentacion', None) if cal_obj else None
 
                 notas.append(nota)
 
-                calificaciones_por_tarea.append({'tarea_id': t.id, 'tarea_titulo': t.titulo, 'estado': entrega.estado, 'nota': nota, 'fecha_entrega': entrega.fecha_entrega.strftime('%d/%m/%Y') if entrega.fecha_entrega else None})
+                calificaciones_por_tarea.append({
+                    'tarea_id': t.id,
+                    'tarea_titulo': t.titulo,
+                    'entrega_id': entrega.id,
+                    'calificacion_id': cal_obj.id if cal_obj else None,
+                    'estado': entrega.estado,
+                    'nota': nota,
+                    'retroalimentacion': retro_obj.comentario if retro_obj else '',
+                    'fecha_entrega': entrega.fecha_entrega.strftime('%d/%m/%Y') if entrega.fecha_entrega else None
+                })
 
             else:
 
-                calificaciones_por_tarea.append({'tarea_id': t.id, 'tarea_titulo': t.titulo, 'estado': 'PENDIENTE', 'nota': None, 'fecha_entrega': None})
+                calificaciones_por_tarea.append({
+                    'tarea_id': t.id,
+                    'tarea_titulo': t.titulo,
+                    'entrega_id': None,
+                    'calificacion_id': None,
+                    'estado': 'PENDIENTE',
+                    'nota': None,
+                    'retroalimentacion': '',
+                    'fecha_entrega': None
+                })
 
         notas_validas = [n for n in notas if n is not None]
 
-        promedio = round(sum(notas_validas) / len(notas_validas), 2) if notas_validas else None
+        promedio = round(sum(notas_validas) / len(notas_validas), 1) if notas_validas else None
 
         total_t = len(tareas)
 
@@ -2062,6 +2084,10 @@ def api_descargar_boletin_curso(request, curso_id):
         return Response({'error': 'Solo docentes tienen permiso para descargar el boletín general del curso.'}, status=status.HTTP_403_FORBIDDEN)
 
     curso = get_object_or_404(Curso, id=curso_id)
+    from .calculo_academico import verificar_permiso_docente
+    permiso_ok, err_msg = verificar_permiso_docente(user, curso=curso)
+    if not permiso_ok:
+        return Response({'error': err_msg or 'No tienes permiso para descargar el boletín de este curso.'}, status=status.HTTP_403_FORBIDDEN)
     pdf_buffer = generate_course_gradebook_pdf(curso)
     paralelo = getattr(curso, 'paralelo', '') or getattr(curso, 'seccion', '')
     safe_name = f"cuadro_calificaciones_{curso.grado}_{paralelo}_{timezone.now().strftime('%Y%m%d')}.pdf".replace(' ', '_')

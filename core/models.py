@@ -369,22 +369,27 @@ class Entrega(models.Model):
     
     def reabrir_para_correccion(self, docente):
         """Permite al docente volver a abrir una entrega ya calificada.
-        Cambia el estado a 'EN_REVISION' y registra la acción en el historial.
+        Cambia el estado a 'EN_REVISION' para reevaluación y corrección de nota.
         """
         from .calculo_academico import verificar_permiso_docente
-        if not verificar_permiso_docente(docente, self.tarea.espacio):
-            raise PermissionError('Docente no tiene permiso para reabrir esta entrega')
-        if self.estado not in ['CALIFICADO', 'RETROALIMENTADA']:
+        permiso_ok, err_msg = verificar_permiso_docente(docente, tarea=self.tarea, entrega=self)
+        if not permiso_ok:
+            raise PermissionError(err_msg or 'Docente no tiene permiso para reabrir esta entrega')
+        tiene_calif = Calificacion.objects.filter(entrega=self).exists()
+        if self.estado not in ['CALIFICADO', 'RETROALIMENTADA'] and not tiene_calif:
             raise ValueError('Solo se pueden reabrir entregas ya calificadas')
         self.estado = 'EN_REVISION'
+        self._skip_progress = True
         self.save(update_fields=['estado'])
         return self
 
     def save(self, *args, **kwargs):
+        skip_progress = getattr(self, '_skip_progress', False)
         if self.fecha_entrega > self.tarea.fecha_limite and self.estado in ['ENTREGADO', 'EN_PROCESO']:
             self.estado = 'ATRASADO'
         super().save(*args, **kwargs)
-        self.estudiante.actualizar_progreso()
+        if not skip_progress:
+            self.estudiante.actualizar_progreso()
 
 
 class VersionEntrega(models.Model):
@@ -421,7 +426,11 @@ class Calificacion(models.Model):
         return f"{self.nota}/100"
 
     def save(self, *args, **kwargs):
-        from .services import actualizar_calificacion_cascada
+        if getattr(self, '_skip_cascade', False):
+            super().save(*args, **kwargs)
+            return
+
+        from .calculo_academico import recalcular_todo_estudiante
         nota_anterior = None
         if self.pk:
             try:
@@ -429,24 +438,27 @@ class Calificacion(models.Model):
             except Calificacion.DoesNotExist:
                 pass
         super().save(*args, **kwargs)
-        if nota_anterior is not None and nota_anterior != self.nota:
-            HistorialCalificacion.objects.create(
-                calificacion=self, nota_anterior=nota_anterior,
-                nota_nueva=self.nota, docente=self.docente
-            )
         if hasattr(self, 'retroalimentacion'):
             self.entrega.estado = 'RETROALIMENTADA'
         else:
             self.entrega.estado = 'CALIFICADO'
+        self.entrega._skip_progress = True
         self.entrega.save(update_fields=['estado'])
-        self.entrega.estudiante.actualizar_progreso()
         Notificacion.objects.create(
             usuario=self.entrega.estudiante.usuario, tipo='CALIFICADA',
             mensaje=f"Tu tarea '{self.entrega.tarea.titulo}' fue calificada con {self.nota}/100.",
             espacio_id=self.entrega.tarea.espacio.id, tarea_id=self.entrega.tarea.id
         )
-        # Trigger cascade updates for averages, boletines, etc.
-        actualizar_calificacion_cascada(self.pk)
+        recalcular_todo_estudiante(
+            self.entrega.estudiante,
+            tarea=self.entrega.tarea,
+            nota_anterior=nota_anterior,
+            nota_nueva=self.nota,
+            docente=self.docente,
+            usuario=self.docente.usuario if self.docente else None,
+            motivo=getattr(self, '_motivo', '') or 'Actualización de calificación',
+            calificacion_obj=self
+        )
 
 
 class HistorialCalificacion(models.Model):
@@ -556,15 +568,18 @@ class Retroalimentacion(models.Model):
         return f"Retro: {self.calificacion.entrega.tarea.titulo}"
 
     def save(self, *args, **kwargs):
+        skip_notif = getattr(self, '_skip_notif', False)
         super().save(*args, **kwargs)
-        self.calificacion.entrega.estado = 'RETROALIMENTADA'
-        self.calificacion.entrega.save(update_fields=['estado'])
-        Notificacion.objects.create(
-            usuario=self.calificacion.entrega.estudiante.usuario, tipo='RETROALIMENTACION',
-            mensaje=f"Retroalimentacion recibida para '{self.calificacion.entrega.tarea.titulo}'.",
-            espacio_id=self.calificacion.entrega.tarea.espacio.id,
-            tarea_id=self.calificacion.entrega.tarea.id
-        )
+        if not skip_notif:
+            self.calificacion.entrega.estado = 'RETROALIMENTADA'
+            self.calificacion.entrega._skip_progress = True
+            self.calificacion.entrega.save(update_fields=['estado'])
+            Notificacion.objects.create(
+                usuario=self.calificacion.entrega.estudiante.usuario, tipo='RETROALIMENTACION',
+                mensaje=f"Retroalimentacion recibida para '{self.calificacion.entrega.tarea.titulo}'.",
+                espacio_id=self.calificacion.entrega.tarea.espacio.id,
+                tarea_id=self.calificacion.entrega.tarea.id
+            )
 
 
 class ProgresoAcademico(models.Model):
@@ -587,8 +602,13 @@ class ProgresoAcademico(models.Model):
         tareas_totales = Tarea.objects.filter(espacio_id__in=espacios_ids, estado='PUBLICADA')
         total_count = tareas_totales.count()
         entregas = Entrega.objects.filter(estudiante=self.estudiante, tarea__in=tareas_totales)
-        entregadas_count = entregas.filter(estado__in=['ENTREGADO', 'CALIFICADO', 'RETROALIMENTADA', 'ATRASADO']).count()
-        calificadas_count = entregas.filter(estado__in=['CALIFICADO', 'RETROALIMENTADA']).count()
+        entregadas_count = entregas.filter(
+            Q(estado__in=['ENTREGADO', 'EN_REVISION', 'CALIFICADO', 'RETROALIMENTADA', 'REENTREGADA', 'ATRASADO'])
+            | Q(calificacion__isnull=False)
+        ).distinct().count()
+        calificadas_count = entregas.filter(
+            Q(estado__in=['CALIFICADO', 'RETROALIMENTADA']) | Q(calificacion__isnull=False)
+        ).distinct().count()
         entregadas_ids = entregas.values_list('tarea_id', flat=True)
         vencidas_count = tareas_totales.exclude(id__in=entregadas_ids).filter(fecha_limite__lt=timezone.now()).count()
         calificaciones = Calificacion.objects.filter(entrega__estudiante=self.estudiante)

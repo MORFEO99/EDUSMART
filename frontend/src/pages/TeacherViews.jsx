@@ -31,7 +31,7 @@ export function GradeSubmissionModal({ entrega, onClose, onSuccess }) {
   const [error, setError] = useState('');
   const [savedData, setSavedData] = useState(null);
 
-    const handleSubmit = async (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     const val = parseFloat(nota);
     if (isNaN(val) || val < 0 || val > 100) {
@@ -42,14 +42,13 @@ export function GradeSubmissionModal({ entrega, onClose, onSuccess }) {
     setError('');
     try {
       let res;
-      if (isEditing && entrega.calificacion && entrega.calificacion.id) {
-        // Editar calificación existente
+      if (isEditing && entrega?.calificacion?.id) {
         res = await teacherAPI.editarCalificacion(entrega.calificacion.id, {
           nota: val,
+          retroalimentacion: retro,
           motivo: motivo.trim() || 'Actualización de calificación'
         });
       } else {
-        // Crear / calificar entrega nueva
         res = await teacherAPI.gradeSubmission(entrega.entrega_id || entrega.id, {
           nota: val,
           retroalimentacion: retro,
@@ -58,34 +57,9 @@ export function GradeSubmissionModal({ entrega, onClose, onSuccess }) {
       }
       setSavedData(res || { nota: val });
       setTimeout(() => {
-        onSuccess?.();
+        onSuccess?.(res);
         onClose?.();
-      }, 1200);
-    } catch (err) {
-      setError(err.message || 'Error al guardar la calificación.');
-    } finally {
-      setLoading(false);
-    }
-  };
-    e.preventDefault();
-    const val = parseFloat(nota);
-    if (isNaN(val) || val < 0 || val > 100) {
-      setError('La calificación debe ser un valor numérico entre 0 y 100.');
-      return;
-    }
-    setLoading(true);
-    setError('');
-    try {
-      const res = await teacherAPI.gradeSubmission(entrega.entrega_id || entrega.id, {
-        nota: val,
-        retroalimentacion: retro,
-        motivo: motivo.trim() || 'Actualización de calificación'
-      });
-      setSavedData(res || { nota: val });
-      setTimeout(() => {
-        onSuccess?.();
-        onClose?.();
-      }, 1200);
+      }, 1000);
     } catch (err) {
       setError(err.message || 'Error al guardar la calificación.');
     } finally {
@@ -108,7 +82,10 @@ export function GradeSubmissionModal({ entrega, onClose, onSuccess }) {
         </h3>
         <p style={{ color: '#475569', fontSize: '13px', lineHeight: 1.5, margin: '0 0 10px' }}>
           La nota <strong>{nota}/100</strong> se guardó en la base de datos.<br />
-          Se recalculó automáticamente el promedio de la materia y el boletín trimestral.
+          {savedData?.promedio_materia != null && (
+            <>Promedio materia: <strong>{savedData.promedio_materia}/100</strong> · Promedio general: <strong>{savedData.promedio_general}/100</strong></>
+          )}
+          {savedData?.promedio_materia == null && 'Se recalculó automáticamente el promedio de la materia y el boletín trimestral.'}
         </p>
         <div style={{ fontSize: 11.5, color: '#059669', fontWeight: 700, background: '#ECFDF5', padding: '4px 12px', borderRadius: 20, display: 'inline-block' }}>
           ✓ Historial de auditoría registrado
@@ -209,42 +186,7 @@ export function DevolverEntregaModal({ entrega, onClose, onSuccess }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-    const handleSubmit = async (e) => {
-    e.preventDefault();
-    const val = parseFloat(nota);
-    if (isNaN(val) || val < 0 || val > 100) {
-      setError('La calificación debe ser un valor numérico entre 0 y 100.');
-      return;
-    }
-    setLoading(true);
-    setError('');
-    try {
-      let res;
-      if (isEditing && entrega.calificacion && entrega.calificacion.id) {
-        // Editar calificación existente
-        res = await teacherAPI.editarCalificacion(entrega.calificacion.id, {
-          nota: val,
-          motivo: motivo.trim() || 'Actualización de calificación'
-        });
-      } else {
-        // Crear / calificar entrega nueva
-        res = await teacherAPI.gradeSubmission(entrega.entrega_id || entrega.id, {
-          nota: val,
-          retroalimentacion: retro,
-          motivo: motivo.trim() || 'Actualización de calificación'
-        });
-      }
-      setSavedData(res || { nota: val });
-      setTimeout(() => {
-        onSuccess?.();
-        onClose?.();
-      }, 1200);
-    } catch (err) {
-      setError(err.message || 'Error al guardar la calificación.');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!motivo.trim()) {
       setError('Por favor indica las observaciones o motivo de la devolucion.');
@@ -572,16 +514,34 @@ export function TareaVistasModal({ tareaId, tareaTitulo, onClose, onGrading }) {
                         </td>
                         <td style={{ textAlign: 'center' }}>
                           {est.ha_entregado ? (
-                            <button
-                              className="btn btn-outline btn-sm"
-                              style={{ fontSize: 11, padding: '3px 8px' }}
-                              onClick={() => {
-                                onClose();
-                                onGrading?.(est);
-                              }}
-                            >
-                              <Award size={12} /> {est.nota !== null ? 'Editar nota' : 'Calificar'}
-                            </button>
+                            <>
+                              <button
+                                className="btn btn-outline btn-sm"
+                                style={{ fontSize: 11, padding: '3px 8px' }}
+                                onClick={() => {
+                                  onClose();
+                                  onGrading?.(est);
+                                }}
+                              >
+                                <Award size={12} /> {est.nota !== null ? 'Editar nota' : 'Calificar'}
+                              </button>
+                              {est.estado_entrega === 'CALIFICADO' && (
+                                <button
+                                  className="btn btn-outline btn-sm"
+                                  style={{ fontSize: 11, padding: '3px 8px', marginLeft: 4, background: '#FDE68A', color: '#92400E', border: '1px solid #FCD34D' }}
+                                  onClick={async () => {
+                                    try {
+                                      await teacherAPI.reabrirEntrega(est.entrega_id || est.id);
+                                      if (typeof onSuccess === 'function') onSuccess();
+                                    } catch (e) {
+                                      alert(e.message || 'Error al reabrir la entrega');
+                                    }
+                                  }}
+                                >
+                                  <RefreshCw size={12} /> Reabrir entrega
+                                </button>
+                              )}
+                            </>
                           ) : (
                             <button
                               className="btn btn-sm"
@@ -629,42 +589,7 @@ function AddTemaModal({ materiaId, onClose, onCreated }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-    const handleSubmit = async (e) => {
-    e.preventDefault();
-    const val = parseFloat(nota);
-    if (isNaN(val) || val < 0 || val > 100) {
-      setError('La calificación debe ser un valor numérico entre 0 y 100.');
-      return;
-    }
-    setLoading(true);
-    setError('');
-    try {
-      let res;
-      if (isEditing && entrega.calificacion && entrega.calificacion.id) {
-        // Editar calificación existente
-        res = await teacherAPI.editarCalificacion(entrega.calificacion.id, {
-          nota: val,
-          motivo: motivo.trim() || 'Actualización de calificación'
-        });
-      } else {
-        // Crear / calificar entrega nueva
-        res = await teacherAPI.gradeSubmission(entrega.entrega_id || entrega.id, {
-          nota: val,
-          retroalimentacion: retro,
-          motivo: motivo.trim() || 'Actualización de calificación'
-        });
-      }
-      setSavedData(res || { nota: val });
-      setTimeout(() => {
-        onSuccess?.();
-        onClose?.();
-      }, 1200);
-    } catch (err) {
-      setError(err.message || 'Error al guardar la calificación.');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!form.titulo.trim()) { setError('El Título es obligatorio.'); return; }
     setLoading(true); setError('');
@@ -1634,42 +1559,7 @@ export function CreateTaskForm({ onSuccess, onCancel }) {
 
   const setF = (k, v) => setForm(p => ({ ...p, [k]: v }));
 
-    const handleSubmit = async (e) => {
-    e.preventDefault();
-    const val = parseFloat(nota);
-    if (isNaN(val) || val < 0 || val > 100) {
-      setError('La calificación debe ser un valor numérico entre 0 y 100.');
-      return;
-    }
-    setLoading(true);
-    setError('');
-    try {
-      let res;
-      if (isEditing && entrega.calificacion && entrega.calificacion.id) {
-        // Editar calificación existente
-        res = await teacherAPI.editarCalificacion(entrega.calificacion.id, {
-          nota: val,
-          motivo: motivo.trim() || 'Actualización de calificación'
-        });
-      } else {
-        // Crear / calificar entrega nueva
-        res = await teacherAPI.gradeSubmission(entrega.entrega_id || entrega.id, {
-          nota: val,
-          retroalimentacion: retro,
-          motivo: motivo.trim() || 'Actualización de calificación'
-        });
-      }
-      setSavedData(res || { nota: val });
-      setTimeout(() => {
-        onSuccess?.();
-        onClose?.();
-      }, 1200);
-    } catch (err) {
-      setError(err.message || 'Error al guardar la calificación.');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!form.titulo || !form.fecha_limite || !form.curso_id) {
       setError('Completa los campos obligatorios: Colegio/Curso/Materia, Título y Fecha límite.');
@@ -1889,6 +1779,8 @@ export function TeacherSubmissionsView({ initialTaskId }) {
   const [gradingEntrega, setGradingEntrega] = useState(null);
   const [viewsModalTask, setViewsModalTask] = useState(null);
   const [devolverEntrega, setDevolverEntrega] = useState(null);
+  const [historyTarget, setHistoryTarget] = useState(null);
+  const [reopeningId, setReopeningId] = useState(null);
 
   // Jerarquia academica
   const [estructura, setEstructura] = useState([]);
@@ -1985,6 +1877,20 @@ export function TeacherSubmissionsView({ initialTaskId }) {
     setSelectedTareaId('TODAS');
     setFilter('todas');
     setSearch('');
+  };
+
+  const handleReabrirYRevisar = async (ent) => {
+    const eid = ent.entrega_id || ent.id;
+    setReopeningId(eid);
+    try {
+      await teacherAPI.reabrirEntrega(eid);
+      await loadSubmissions();
+      setGradingEntrega({ ...ent, estado: 'EN_REVISION' });
+    } catch (err) {
+      alert(err.message || 'No se pudo reabrir la entrega para revisión.');
+    } finally {
+      setReopeningId(null);
+    }
   };
 
   const isSubGraded = (s) => !!s.calificacion || (s.nota !== null && s.nota !== undefined) || s.estado === 'CALIFICADO';
@@ -2305,7 +2211,7 @@ export function TeacherSubmissionsView({ initialTaskId }) {
                     )}
 
                     <span className={`badge ${isGraded ? 'badge-calificada' : ent.estado === 'DEVUELTA' ? 'badge-atrasada' : 'badge-en_revision'}`} style={{ fontSize: 12, padding: '4px 10px' }}>
-                      {isGraded ? 'Calificada' : ent.estado === 'DEVUELTA' ? 'Devuelta para corrección' : 'Pendiente revision'}
+                      {ent.estado === 'EN_REVISION' && isGraded ? 'En revisión (Reabierta)' : isGraded ? 'Calificada' : ent.estado === 'DEVUELTA' ? 'Devuelta para corrección' : 'Pendiente revision'}
                     </span>
 
                     {isGraded && (
@@ -2406,6 +2312,43 @@ export function TeacherSubmissionsView({ initialTaskId }) {
 
                   {/* Botones principales de revision y calificacion */}
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {isGraded && (
+                      <>
+                        <button
+                          className="btn btn-outline btn-sm"
+                          style={{
+                            fontSize: 12, padding: '5px 10px',
+                            borderColor: '#C7D2FE', color: '#4338CA', background: '#EEF2FF',
+                            display: 'inline-flex', alignItems: 'center', gap: 5
+                          }}
+                          onClick={() => setHistoryTarget({
+                            student: { id: ent.estudiante_id, nombre_completo: ent.estudiante_nombre },
+                            tareaId: ent.tarea_id,
+                            tareaTitulo: ent.tarea_titulo
+                          })}
+                          title="Ver historial de cambios de nota en esta tarea"
+                        >
+                          <History size={13} /> Historial
+                        </button>
+
+                        {ent.estado !== 'EN_REVISION' && (
+                          <button
+                            className="btn btn-outline btn-sm"
+                            disabled={reopeningId === (ent.entrega_id || ent.id)}
+                            style={{
+                              fontSize: 12, padding: '5px 10px',
+                              borderColor: '#BAE6FD', color: '#0369A1', background: '#F0F9FF',
+                              display: 'inline-flex', alignItems: 'center', gap: 5
+                            }}
+                            onClick={() => handleReabrirYRevisar(ent)}
+                            title="Volver a abrir esta tarea calificada para reevaluar y modificar su calificación"
+                          >
+                            <RefreshCw size={13} /> {reopeningId === (ent.entrega_id || ent.id) ? 'Abriendo...' : 'Volver a revisar'}
+                          </button>
+                        )}
+                      </>
+                    )}
+
                     <button
                       className="btn btn-sm"
                       style={{
@@ -2425,7 +2368,7 @@ export function TeacherSubmissionsView({ initialTaskId }) {
                       onClick={() => setGradingEntrega(ent)}
                     >
                       <Award size={14} />
-                      {isGraded ? 'Editar calificacion' : 'Revisar y calificar'}
+                      {isGraded ? 'Editar calificación' : 'Revisar y calificar'}
                     </button>
                   </div>
                 </div>

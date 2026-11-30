@@ -145,37 +145,33 @@ export const studentAPI = {
   boletin: (trimestre = 'all') => apiFetch(`/api/student/boletin/?trimestre=${trimestre}`),
 };
 
+function toQueryString(params = {}) {
+  const clean = {};
+  Object.entries(params || {}).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') {
+      clean[k] = String(v);
+    }
+  });
+  return new URLSearchParams(clean).toString();
+}
+
 export const teacherAPI = {
   tasks: (params = {}) => {
-    const query = new URLSearchParams(params).toString();
+    const query = toQueryString(params);
     return apiFetch(`/api/tareas/${query ? `?${query}` : ''}`);
   },
   createTask: (data) => apiFetch('/api/tareas/', { method: 'POST', body: JSON.stringify(data) }),
   gradeSubmission: (id, data) => apiFetch(`/api/entregas/${id}/calificar/`, { method: 'POST', body: JSON.stringify(data) }),
-  // New endpoint for editing a grade
   editarCalificacion: (calificacionId, data) => apiFetch(`/api/calificaciones/${calificacionId}/editar/`, { method: 'PATCH', body: JSON.stringify(data) }),
-  // New endpoint to reopen a delivery for correction
+  actualizarNotaTarea: (tareaId, data) => apiFetch(`/api/tareas/${tareaId}/nota/`, { method: 'PATCH', body: JSON.stringify(data) }),
   reabrirEntrega: (entregaId) => apiFetch(`/api/entregas/${entregaId}/reabrir/`, { method: 'POST' }),
   modificarActividad: (data) => apiFetch('/api/calificaciones/modificar-actividad/', { method: 'POST', body: JSON.stringify(data) }),
   historialCalificaciones: (params = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return apiFetch(`/api/calificaciones/historial/${q ? '?' + q : ''}`);
-  },
-  ...
-};
-  tasks: (params = {}) => {
-    const query = new URLSearchParams(params).toString();
-    return apiFetch(`/api/tareas/${query ? `?${query}` : ''}`);
-  },
-  createTask: (data) => apiFetch('/api/tareas/', { method: 'POST', body: JSON.stringify(data) }),
-  gradeSubmission: (id, data) => apiFetch(`/api/entregas/${id}/calificar/`, { method: 'POST', body: JSON.stringify(data) }),
-  modificarActividad: (data) => apiFetch('/api/calificaciones/modificar-actividad/', { method: 'POST', body: JSON.stringify(data) }),
-  historialCalificaciones: (params = {}) => {
-    const q = new URLSearchParams(params).toString();
+    const q = toQueryString(params);
     return apiFetch(`/api/calificaciones/historial/${q ? '?' + q : ''}`);
   },
   boletines: (params = {}) => {
-    const q = new URLSearchParams(params).toString();
+    const q = toQueryString(params);
     return apiFetch(`/api/docente/boletines/${q ? '?' + q : ''}`);
   },
   gestionarBoletin: (data) => apiFetch('/api/docente/boletines/gestionar/', { method: 'POST', body: JSON.stringify(data) }),
