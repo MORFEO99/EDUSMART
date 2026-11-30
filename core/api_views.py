@@ -582,60 +582,41 @@ def api_espacio_detail(request, pk):
 # 3. TAREAS ACADÉMICAS
 # ==============================================================================
 
-@api_view(['GET', 'POST'])
-def api_tareas(request):
-    user = request.user
-    if not user.is_authenticated:
-        return Response({'error': 'No autenticado.'}, status=status.HTTP_401_UNAUTHORIZED)
-
-    if request.method == 'GET':
-        espacio_id = request.query_params.get('espacio_id')
-        filtro = request.query_params.get('filtro', 'pendientes').lower()
-
-        if user.rol == 'ESTUDIANTE' and hasattr(user, 'perfil_estudiante'):
-            estudiante = user.perfil_estudiante
-            espacios_ids = estudiante.get_espacios_ids()
-            tareas = Tarea.objects.filter(espacio_id__in=espacios_ids, estado='PUBLICADA')
-
-            if espacio_id:
-                tareas = tareas.filter(espacio_id=espacio_id)
-            # apply filter logic omitted for brevity
-            tareas_data = TareaSerializer(tareas, many=True).data
-            return Response({'tareas': tareas_data})
+# api_tareas definition consolidated later (duplicate removed)
     # POST to crear tarea (existing logic omitted)
     # -------------------------------------------------
     # Nuevo endpoint: actualizar nota vía tarea
     # -------------------------------------------------
-    @api_view(['PATCH'])
-    @permission_classes([IsAuthenticated])
-    def api_actualizar_nota_tarea(request, tarea_id):
-        """Actualiza la nota de la calificación asociada a una entrega de una tarea.
-        Se espera recibir en el cuerpo JSON:
-        {
-            "entrega_id": <id>,
-            "nota": <valor numérico>
-        }
-        """
-        user = request.user
-        if user.rol != 'DOCENTE' or not hasattr(user, 'perfil_docente'):
-            return Response({'error': 'Solo docentes pueden actualizar notas.'}, status=status.HTTP_403_FORBIDDEN)
-        tarea = get_object_or_404(Tarea, pk=tarea_id)
-        if not verificar_permiso_docente(user, tarea.espacio):
-            return Response({'error': 'No tiene permiso para editar notas de esta tarea.'}, status=status.HTTP_403_FORBIDDEN)
-        entrega_id = request.data.get('entrega_id')
-        nota_nueva = request.data.get('nota')
-        if entrega_id is None or nota_nueva is None:
-            return Response({'error': 'Campos "entrega_id" y "nota" son requeridos.'}, status=status.HTTP_400_BAD_REQUEST)
-        entrega = get_object_or_404(Entrega, pk=entrega_id, tarea=tarea)
-        # obtener o crear calificacion
-        cal, _ = Calificacion.objects.get_or_create(entrega=entrega, defaults={'docente': user.perfil_docente})
-        try:
-            cal.nota = float(nota_nueva)
-        except ValueError:
-            return Response({'error': 'La nota debe ser numérica.'}, status=status.HTTP_400_BAD_REQUEST)
-        cal.docente = user.perfil_docente
-        cal.save()
-        return Response(CalificacionSerializer(cal).data, status=status.HTTP_200_OK)
+@api_view(['PATCH'])
+@permission_classes([IsAuthenticated])
+def api_actualizar_nota_tarea(request, tarea_id):
+    """Actualiza la nota de la calificación asociada a una entrega de una tarea.
+    Se espera recibir en el cuerpo JSON:
+    {
+        "entrega_id": <id>,
+        "nota": <valor numérico>
+    }
+    """
+    user = request.user
+    if user.rol != 'DOCENTE' or not hasattr(user, 'perfil_docente'):
+        return Response({'error': 'Solo docentes pueden actualizar notas.'}, status=status.HTTP_403_FORBIDDEN)
+    tarea = get_object_or_404(Tarea, pk=tarea_id)
+    if not verificar_permiso_docente(user, tarea.espacio):
+        return Response({'error': 'No tiene permiso para editar notas de esta tarea.'}, status=status.HTTP_403_FORBIDDEN)
+    entrega_id = request.data.get('entrega_id')
+    nota_nueva = request.data.get('nota')
+    if entrega_id is None or nota_nueva is None:
+        return Response({'error': 'Campos "entrega_id" y "nota" son requeridos.'}, status=status.HTTP_400_BAD_REQUEST)
+    entrega = get_object_or_404(Entrega, pk=entrega_id, tarea=tarea)
+    cal, _ = Calificacion.objects.get_or_create(entrega=entrega, defaults={'docente': user.perfil_docente})
+    try:
+        cal.nota = float(nota_nueva)
+    except ValueError:
+        return Response({'error': 'La nota debe ser numérica.'}, status=status.HTTP_400_BAD_REQUEST)
+    cal.docente = user.perfil_docente
+    cal.save()
+    return Response(CalificacionSerializer(cal).data, status=status.HTTP_200_OK)
+
 # ==============================================================================
 
 @api_view(['GET', 'POST'])
