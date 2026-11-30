@@ -152,6 +152,33 @@ export const teacherAPI = {
   },
   createTask: (data) => apiFetch('/api/tareas/', { method: 'POST', body: JSON.stringify(data) }),
   gradeSubmission: (id, data) => apiFetch(`/api/entregas/${id}/calificar/`, { method: 'POST', body: JSON.stringify(data) }),
+  // New endpoint for editing a grade
+  editarCalificacion: (calificacionId, data) => apiFetch(`/api/calificaciones/${calificacionId}/editar/`, { method: 'PATCH', body: JSON.stringify(data) }),
+  // New endpoint to reopen a delivery for correction
+  reabrirEntrega: (entregaId) => apiFetch(`/api/entregas/${entregaId}/reabrir/`, { method: 'POST' }),
+  modificarActividad: (data) => apiFetch('/api/calificaciones/modificar-actividad/', { method: 'POST', body: JSON.stringify(data) }),
+  historialCalificaciones: (params = {}) => {
+    const q = new URLSearchParams(params).toString();
+    return apiFetch(`/api/calificaciones/historial/${q ? '?' + q : ''}`);
+  },
+  ...
+};
+  tasks: (params = {}) => {
+    const query = new URLSearchParams(params).toString();
+    return apiFetch(`/api/tareas/${query ? `?${query}` : ''}`);
+  },
+  createTask: (data) => apiFetch('/api/tareas/', { method: 'POST', body: JSON.stringify(data) }),
+  gradeSubmission: (id, data) => apiFetch(`/api/entregas/${id}/calificar/`, { method: 'POST', body: JSON.stringify(data) }),
+  modificarActividad: (data) => apiFetch('/api/calificaciones/modificar-actividad/', { method: 'POST', body: JSON.stringify(data) }),
+  historialCalificaciones: (params = {}) => {
+    const q = new URLSearchParams(params).toString();
+    return apiFetch(`/api/calificaciones/historial/${q ? '?' + q : ''}`);
+  },
+  boletines: (params = {}) => {
+    const q = new URLSearchParams(params).toString();
+    return apiFetch(`/api/docente/boletines/${q ? '?' + q : ''}`);
+  },
+  gestionarBoletin: (data) => apiFetch('/api/docente/boletines/gestionar/', { method: 'POST', body: JSON.stringify(data) }),
   devolverSubmission: (id, motivo) => apiFetch(`/api/entregas/${id}/devolver/`, { method: 'POST', body: JSON.stringify({ motivo }) }),
   allSubmissions: async (params = {}) => {
     const res = await entregasAPI.pendientes(params);

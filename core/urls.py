@@ -34,8 +34,16 @@ urlpatterns = [
     path('api/entregas/<int:pk>/calificar/', api_views.api_calificar_entrega, name='api_calificar_entrega'),
     path('api/entregas/<int:pk>/devolver/', api_views.api_devolver_entrega, name='api_devolver_entrega'),
     path('api/tareas/<int:pk>/reentregar/', api_views.api_reentregar_tarea, name='api_reentregar_tarea'),
+    # Nuevo endpoint para editar calificación
+    path('api/calificaciones/<int:calificacion_id>/editar/', api_views.api_editar_calificacion, name='api_editar_calificacion'),
+    # Nuevo endpoint para reabrir entrega para corrección
+    path('api/entregas/<int:entrega_id>/reabrir/', api_views.api_reabrir_entrega, name='api_reabrir_entrega'),
     path('api/entregas/<int:pk>/historial/', api_views.api_entrega_historial, name='api_entrega_historial'),
     path('api/entregas/pendientes/', api_views.api_entregas_pendientes, name='api_entregas_pendientes'),
+    path('api/calificaciones/modificar-actividad/', api_views.api_modificar_calificacion_actividad, name='api_modificar_calificacion_actividad'),
+    path('api/calificaciones/historial/', api_views.api_historial_calificaciones, name='api_historial_calificaciones'),
+    path('api/docente/boletines/', api_views.api_docente_boletines, name='api_docente_boletines'),
+    path('api/docente/boletines/gestionar/', api_views.api_gestionar_boletin, name='api_gestionar_boletin'),
 
     # Avisos, Recursos, Extensiones y Plantillas
     path('api/espacios/<int:espacio_id>/avisos/', api_views.api_espacio_avisos, name='api_espacio_avisos'),

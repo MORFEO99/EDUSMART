@@ -30,14 +30,22 @@ from .models import (
     Tarea, Material, Entrega, VersionEntrega, Calificacion, Retroalimentacion,
     ProgresoAcademico, Notificacion, AvisoEspacio, RecursoEspacio,
     ExtensionFechaTarea, PlantillaTarea, TareaVisualizacion,
-    IntentoPracticaEstudiante, EstudianteCurso, PracticaTema, TemaAvance
+    IntentoPracticaEstudiante, EstudianteCurso, PracticaTema, TemaAvance,
+    HistorialCalificacion, BoletinTrimestral, BoletinVersion
 )
 from .serializers import (
     UsuarioSerializer, DocenteSerializer, EstudianteSerializer,
     EspacioSerializer, TareaSerializer, MaterialSerializer,
     EntregaSerializer, VersionEntregaSerializer, CalificacionSerializer, RetroalimentacionSerializer,
     ProgresoAcademicoSerializer, NotificacionSerializer,
-    AvisoEspacioSerializer, RecursoEspacioSerializer, PlantillaTareaSerializer
+    AvisoEspacioSerializer, RecursoEspacioSerializer, PlantillaTareaSerializer,
+    HistorialCalificacionSerializer, BoletinTrimestralSerializer, BoletinVersionSerializer
+)
+from .calculo_academico import (
+    determinar_trimestre,
+    verificar_permiso_docente,
+    calcular_resumen_academico_estudiante,
+    recalcular_todo_estudiante
 )
 # MongoDB - Servicios de registro de actividad
 from .mongo_services import (
@@ -51,6 +59,57 @@ from .mongo_services import (
 
 
 # ==============================================================================
+# 1. AUTENTICACIÓN, REGISTRO Y PERFIL
+
+# ==== NUEVAS ENDPOINTS PARA CALIFICACIONES Y REAPERTURA DE ENTREGAS ====
+
+from .services import actualizar_calificacion_cascada
+
+@api_view(['PATCH'])
+@permission_classes([IsAuthenticated])
+def api_editar_calificacion(request, calificacion_id):
+    """Permite a un docente editar la nota de una calificación existente.
+    Recalcula automáticamente los promedios y boletines mediante la lógica de cascade.
+    """
+    user = request.user
+    if user.rol != 'DOCENTE' or not hasattr(user, 'perfil_docente'):
+        return Response({'error': 'Solo docentes pueden editar calificaciones.'}, status=status.HTTP_403_FORBIDDEN)
+    cal = get_object_or_404(Calificacion, pk=calificacion_id)
+    # Verificar permiso del docente sobre el espacio de la tarea
+    # Verify permission using the full user object (Usuario), not the Docente profile
+    if not verificar_permiso_docente(user, cal.entrega.tarea.espacio):
+        return Response({'error': 'No tiene permiso para editar esta calificación.'}, status=status.HTTP_403_FORBIDDEN)
+    nota_nueva = request.data.get('nota')
+    if nota_nueva is None:
+        return Response({'error': 'Campo "nota" es requerido.'}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        nota_valida = float(nota_nueva)
+    except ValueError:
+        return Response({'error': 'La nota debe ser numérica.'}, status=status.HTTP_400_BAD_REQUEST)
+    cal.nota = nota_valida
+    cal.docente = user.perfil_docente
+    cal.save()
+    # La función cascade ya se ejecuta dentro de save()
+    return Response(CalificacionSerializer(cal).data, status=status.HTTP_200_OK)
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def api_reabrir_entrega(request, entrega_id):
+    """Permite a un docente volver a abrir una entrega ya calificada.
+    Cambia su estado a EN_REVISION.
+    """
+    user = request.user
+    if user.rol != 'DOCENTE' or not hasattr(user, 'perfil_docente'):
+        return Response({'error': 'Solo docentes pueden reabrir entregas.'}, status=status.HTTP_403_FORBIDDEN)
+    entrega = get_object_or_404(Entrega, pk=entrega_id)
+    try:
+        entrega.reabrir_para_correccion(user.perfil_docente)
+    except PermissionError as e:
+        return Response({'error': str(e)}, status=status.HTTP_403_FORBIDDEN)
+    except ValueError as e:
+        return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(EntregaSerializer(entrega).data, status=status.HTTP_200_OK)
+
 # 1. AUTENTICACIÓN, REGISTRO Y PERFIL
 # ==============================================================================
 
@@ -891,7 +950,12 @@ def api_calificar_entrega(request, pk):
     if user.rol != 'DOCENTE' or not hasattr(user, 'perfil_docente'):
         return Response({'error': 'Acceso solo para docentes.'}, status=status.HTTP_403_FORBIDDEN)
 
-    entrega = get_object_or_404(Entrega, id=pk, tarea__docente=user.perfil_docente)
+    entrega = get_object_or_404(Entrega, id=pk)
+
+    # Verificación estricta de asignación docente
+    permiso_ok, err_msg = verificar_permiso_docente(user, entrega=entrega)
+    if not permiso_ok:
+        return Response({'error': err_msg}, status=status.HTTP_403_FORBIDDEN)
 
     data = request.data
     try:
@@ -903,18 +967,28 @@ def api_calificar_entrega(request, pk):
         return Response({'error': 'La nota debe estar entre 0 y 100.'}, status=status.HTTP_400_BAD_REQUEST)
 
     retro_comentario = (data.get('retroalimentacion') or '').strip()
+    motivo = (data.get('motivo') or 'Actualización de calificación').strip()
 
-    # Save Calificacion
-    calificacion, created = Calificacion.objects.get_or_create(
-        entrega=entrega,
-        defaults={'nota': nota, 'docente': user.perfil_docente}
-    )
-    if not created:
+    # Capturar nota anterior para auditoría si ya existía
+    nota_anterior = None
+    calificacion = getattr(entrega, 'calificacion', None)
+    if calificacion:
+        nota_anterior = float(calificacion.nota)
         calificacion.nota = nota
+        calificacion.docente = user.perfil_docente
         calificacion.fecha_calificacion = timezone.now()
         calificacion.save()
+        created = False
+    else:
+        calificacion = Calificacion.objects.create(
+            entrega=entrega,
+            nota=nota,
+            docente=user.perfil_docente,
+            fecha_calificacion=timezone.now()
+        )
+        created = True
 
-    # Save Retroalimentacion
+    # Guardar / Actualizar Retroalimentacion
     if retro_comentario:
         retro, r_created = Retroalimentacion.objects.get_or_create(
             calificacion=calificacion,
@@ -927,7 +1001,7 @@ def api_calificar_entrega(request, pk):
     else:
         Retroalimentacion.objects.filter(calificacion=calificacion).delete()
 
-    # Also update latest VersionEntrega
+    # Actualizar última versión de la entrega si existe
     latest_v = entrega.versiones.order_by('-numero_version').first()
     if latest_v:
         latest_v.nota = nota
@@ -937,7 +1011,25 @@ def api_calificar_entrega(request, pk):
 
     entrega.estado = 'CALIFICADO'
     entrega.save(update_fields=['estado'])
-    entrega.estudiante.actualizar_progreso()
+
+    # Sincronización automática en cascada y auditoría completa
+    progreso = recalcular_todo_estudiante(
+        entrega.estudiante,
+        tarea=entrega.tarea,
+        nota_anterior=nota_anterior,
+        nota_nueva=nota,
+        docente=user.perfil_docente,
+        usuario=user,
+        motivo=motivo,
+        calificacion_obj=calificacion
+    )
+
+    # Calcular promedios actualizados en tiempo real
+    trim_actual = determinar_trimestre(entrega.tarea.fecha_limite)
+    resumen = calcular_resumen_academico_estudiante(entrega.estudiante, trimestre=trim_actual)
+    mat_item = next((m for m in resumen['materias'] if m['espacio_id'] == entrega.tarea.espacio_id), None)
+    promedio_materia = mat_item['promedio'] if mat_item else nota
+    promedio_general = progreso.promedio if progreso else resumen['promedio_general']
 
     try:
         send_grade_notification_email(
@@ -949,7 +1041,7 @@ def api_calificar_entrega(request, pk):
     except Exception:
         pass
 
-    # Django ORM: notificar al estudiante de su calificacion en la plataforma
+    # Notificar al estudiante en la plataforma
     try:
         Notificacion.objects.create(
             usuario=entrega.estudiante.usuario,
@@ -962,34 +1054,381 @@ def api_calificar_entrega(request, pk):
         pass
 
     # MongoDB: registrar calificacion en log de actividad
-    estudiante_id = entrega.estudiante.usuario.id
-    log_actividad(
-        usuario_id=user.id,
-        accion='CALIFICAR',
-        detalle=f"Calificacion {nota}/100 para '{entrega.tarea.titulo}'",
-        espacio_id=entrega.tarea.espacio.id,
-        tarea_id=entrega.tarea.id,
-        extra={
-            'nota': nota,
-            'estudiante_id': estudiante_id,
-            'con_retroalimentacion': bool(retro_comentario),
-            'nueva': created
-        }
-    )
-    # MongoDB: notificar al estudiante de su calificacion
-    guardar_notificacion(
-        usuario_id=estudiante_id,
-        tipo='CALIFICADA',
-        mensaje=f"Tu tarea '{entrega.tarea.titulo}' fue calificada con {nota}/100.",
-        espacio_id=entrega.tarea.espacio.id,
-        tarea_id=entrega.tarea.id
-    )
+    try:
+        estudiante_id = entrega.estudiante.usuario.id
+        log_actividad(
+            usuario_id=user.id,
+            accion='CALIFICAR',
+            detalle=f"Calificacion {nota}/100 para '{entrega.tarea.titulo}' (Motivo: {motivo})",
+            espacio_id=entrega.tarea.espacio.id,
+            tarea_id=entrega.tarea.id,
+            extra={
+                'nota': nota,
+                'nota_anterior': nota_anterior,
+                'estudiante_id': estudiante_id,
+                'con_retroalimentacion': bool(retro_comentario),
+                'motivo': motivo,
+                'nueva': created
+            }
+        )
+        guardar_notificacion(
+            usuario_id=estudiante_id,
+            tipo='CALIFICADA',
+            mensaje=f"Tu tarea '{entrega.tarea.titulo}' fue calificada con {nota}/100.",
+            espacio_id=entrega.tarea.espacio.id,
+            tarea_id=entrega.tarea.id
+        )
+    except Exception:
+        pass
 
     return Response({
-        'message': f"Evaluación guardada con éxito ({nota}/100).",
+        'message': f"Calificación guardada y sincronizada exitosamente ({nota}/100).",
         'calificacion': CalificacionSerializer(calificacion).data,
-        'estado': entrega.estado
+        'estado': entrega.estado,
+        'promedio_materia': promedio_materia,
+        'promedio_general': promedio_general,
+        'nota_anterior': nota_anterior,
+        'nota_nueva': nota
     })
+
+
+@api_view(['POST'])
+@transaction.atomic
+def api_modificar_calificacion_actividad(request):
+    """
+    Permite al docente ingresar, editar o corregir la calificación de una actividad
+    directamente desde la planilla o libro de calificaciones.
+    Sincroniza en cascada con la base de datos, promedios y boletines.
+    """
+    user = request.user
+    if user.rol != 'DOCENTE' or not hasattr(user, 'perfil_docente'):
+        return Response({'error': 'Acceso exclusivo para docentes.'}, status=status.HTTP_403_FORBIDDEN)
+
+    data = request.data
+    tarea_id = data.get('tarea_id')
+    estudiante_id = data.get('estudiante_id')
+
+    if not tarea_id or not estudiante_id:
+        return Response({'error': 'Faltan parámetros obligatorios (tarea_id y estudiante_id).'}, status=status.HTTP_400_BAD_REQUEST)
+
+    tarea = get_object_or_404(Tarea, id=tarea_id)
+    estudiante = get_object_or_404(Estudiante, id=estudiante_id)
+
+    # Validar autorización docente
+    permiso_ok, err_msg = verificar_permiso_docente(user, tarea=tarea, estudiante=estudiante)
+    if not permiso_ok:
+        return Response({'error': err_msg}, status=status.HTTP_403_FORBIDDEN)
+
+    try:
+        nota = float(data.get('nota'))
+    except (TypeError, ValueError):
+        return Response({'error': 'La calificación debe ser un número entre 0 y 100.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    if nota < 0 or nota > 100:
+        return Response({'error': 'La nota debe estar en el rango de 0 a 100.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    retro_comentario = (data.get('retroalimentacion') or '').strip()
+    motivo = (data.get('motivo') or 'Corrección de nota desde libro de calificaciones').strip()
+
+    # Buscar o crear la Entrega para alojar la calificación
+    entrega, _ = Entrega.objects.get_or_create(
+        tarea=tarea,
+        estudiante=estudiante,
+        defaults={
+            'estado': 'CALIFICADO',
+            'fecha_entrega': timezone.now(),
+            'observaciones': 'Registro directo de calificación docente'
+        }
+    )
+
+    nota_anterior = None
+    calificacion = getattr(entrega, 'calificacion', None)
+    if calificacion:
+        nota_anterior = float(calificacion.nota)
+        calificacion.nota = nota
+        calificacion.docente = user.perfil_docente
+        calificacion.fecha_calificacion = timezone.now()
+        calificacion.save()
+    else:
+        calificacion = Calificacion.objects.create(
+            entrega=entrega,
+            nota=nota,
+            docente=user.perfil_docente,
+            fecha_calificacion=timezone.now()
+        )
+
+    # Retroalimentación
+    if retro_comentario:
+        retro, r_created = Retroalimentacion.objects.get_or_create(
+            calificacion=calificacion,
+            defaults={'comentario': retro_comentario}
+        )
+        if not r_created:
+            retro.comentario = retro_comentario
+            retro.fecha = timezone.now()
+            retro.save()
+    else:
+        Retroalimentacion.objects.filter(calificacion=calificacion).delete()
+
+    entrega.estado = 'CALIFICADO'
+    entrega.save(update_fields=['estado'])
+
+    # Sincronización en cascada
+    progreso = recalcular_todo_estudiante(
+        estudiante,
+        tarea=tarea,
+        nota_anterior=nota_anterior,
+        nota_nueva=nota,
+        docente=user.perfil_docente,
+        usuario=user,
+        motivo=motivo,
+        calificacion_obj=calificacion
+    )
+
+    trim_actual = determinar_trimestre(tarea.fecha_limite)
+    resumen = calcular_resumen_academico_estudiante(estudiante, trimestre=trim_actual)
+    mat_item = next((m for m in resumen['materias'] if m['espacio_id'] == tarea.espacio_id), None)
+    promedio_materia = mat_item['promedio'] if mat_item else nota
+
+    return Response({
+        'message': f"Calificación de '{tarea.titulo}' actualizada exitosamente ({nota}/100).",
+        'calificacion': CalificacionSerializer(calificacion).data,
+        'promedio_materia': promedio_materia,
+        'promedio_general': progreso.promedio if progreso else resumen['promedio_general'],
+        'nota_anterior': nota_anterior,
+        'nota_nueva': nota
+    })
+
+
+@api_view(['GET'])
+def api_historial_calificaciones(request):
+    """
+    Retorna el historial de auditoría de modificaciones de calificaciones.
+    Permite filtrar por estudiante, tarea, materia o trimestre.
+    """
+    user = request.user
+    if not user.is_authenticated:
+        return Response({'error': 'No autenticado.'}, status=status.HTTP_401_UNAUTHORIZED)
+
+    qs = HistorialCalificacion.objects.all().select_related(
+        'estudiante__usuario', 'docente__usuario', 'materia', 'tarea', 'usuario'
+    )
+
+    if user.rol == 'DOCENTE':
+        docente = getattr(user, 'perfil_docente', None)
+        if not docente:
+            return Response([], status=200)
+        # Mostrar auditorías de asignaturas asignadas al docente
+        qs = qs.filter(
+            Q(docente=docente) |
+            Q(tarea__docente=docente) |
+            Q(materia__docente=docente) |
+            Q(usuario=user)
+        )
+    elif user.rol == 'ESTUDIANTE':
+        estudiante = getattr(user, 'perfil_estudiante', None)
+        if not estudiante:
+            return Response([], status=200)
+        qs = qs.filter(estudiante=estudiante)
+    else:
+        return Response({'error': 'Acceso no autorizado.'}, status=status.HTTP_403_FORBIDDEN)
+
+    estudiante_id = request.GET.get('estudiante_id')
+    tarea_id = request.GET.get('tarea_id')
+    materia_id = request.GET.get('materia_id')
+    trimestre = request.GET.get('trimestre')
+
+    if estudiante_id:
+        qs = qs.filter(estudiante_id=estudiante_id)
+    if tarea_id:
+        qs = qs.filter(tarea_id=tarea_id)
+    if materia_id:
+        qs = qs.filter(materia_id=materia_id)
+    if trimestre:
+        qs = qs.filter(trimestre=trimestre)
+
+    serializer = HistorialCalificacionSerializer(qs[:100], many=True)
+    return Response(serializer.data)
+
+
+@api_view(['GET'])
+def api_docente_boletines(request):
+    """
+    Consulta y visualización previa de boletines trimestrales por curso o estudiante.
+    Calcula siempre datos en tiempo real de la base de datos para evitar información desactualizada.
+    """
+    user = request.user
+    if user.rol != 'DOCENTE' or not hasattr(user, 'perfil_docente'):
+        return Response({'error': 'Acceso solo para docentes.'}, status=status.HTTP_403_FORBIDDEN)
+
+    docente = user.perfil_docente
+    curso_id = request.GET.get('curso_id')
+    estudiante_id = request.GET.get('estudiante_id')
+    trimestre = request.GET.get('trimestre', '1')
+
+    if estudiante_id:
+        estudiante = get_object_or_404(Estudiante, id=estudiante_id)
+        permiso_ok, err_msg = verificar_permiso_docente(user, estudiante=estudiante)
+        if not permiso_ok:
+            return Response({'error': err_msg}, status=status.HTTP_403_FORBIDDEN)
+
+        # Buscar o generar vista de boletín
+        boletin = BoletinTrimestral.objects.filter(
+            estudiante=estudiante,
+            trimestre=trimestre
+        ).first()
+
+        resumen = calcular_resumen_academico_estudiante(estudiante, trimestre=trimestre)
+
+        if not boletin:
+            inscripcion = EstudianteCurso.objects.filter(estudiante=estudiante, estado='ACTIVO').select_related('curso', 'curso__colegio').first()
+            curso = inscripcion.curso if inscripcion else Curso.objects.first()
+            colegio = curso.colegio if curso else Colegio.objects.first()
+            boletin = BoletinTrimestral.objects.create(
+                estudiante=estudiante,
+                curso=curso,
+                colegio=colegio,
+                docente_tutor=docente,
+                trimestre=trimestre,
+                gestion=curso.anio_lectivo if curso else '2026',
+                estado='BORRADOR',
+                promedio_general=resumen['promedio_general'],
+                datos_academicos=resumen,
+                generado_por=user
+            )
+        elif boletin.estado in ['BORRADOR', 'GENERADO']:
+            # Sincronizar automáticamente con las notas vivas de la base de datos
+            boletin.promedio_general = resumen['promedio_general']
+            boletin.datos_academicos = resumen
+            boletin.save(update_fields=['promedio_general', 'datos_academicos', 'fecha_actualizacion'])
+
+        return Response(BoletinTrimestralSerializer(boletin).data)
+
+    elif curso_id:
+        curso = get_object_or_404(Curso, id=curso_id)
+        estudiantes = Estudiante.objects.filter(cursos_inscritos__curso=curso, cursos_inscritos__estado='ACTIVO').distinct()
+        
+        boletines_list = []
+        for est in estudiantes:
+            resumen = calcular_resumen_academico_estudiante(est, trimestre=trimestre)
+            bol = BoletinTrimestral.objects.filter(estudiante=est, trimestre=trimestre).first()
+            if not bol:
+                bol = BoletinTrimestral.objects.create(
+                    estudiante=est,
+                    curso=curso,
+                    colegio=curso.colegio,
+                    docente_tutor=docente,
+                    trimestre=trimestre,
+                    gestion=curso.anio_lectivo,
+                    estado='BORRADOR',
+                    promedio_general=resumen['promedio_general'],
+                    datos_academicos=resumen,
+                    generado_por=user
+                )
+            elif bol.estado in ['BORRADOR', 'GENERADO']:
+                bol.promedio_general = resumen['promedio_general']
+                bol.datos_academicos = resumen
+                bol.save(update_fields=['promedio_general', 'datos_academicos', 'fecha_actualizacion'])
+
+            boletines_list.append(bol)
+
+        return Response(BoletinTrimestralSerializer(boletines_list, many=True).data)
+
+    return Response({'error': 'Debe especificar curso_id o estudiante_id.'}, status=status.HTTP_400_BAD_REQUEST)
+
+
+@api_view(['POST'])
+@transaction.atomic
+def api_gestionar_boletin(request):
+    """
+    Administra el ciclo de vida oficial del boletín:
+    - 'generar': Marca como GENERADO tras revisión docente.
+    - 'entregar': Marca como ENTREGADO oficialmente a la dirección / familia.
+    - 'corregir': Si ya fue entregado, versiona la entrega anterior y genera versión CORREGIDA.
+    """
+    user = request.user
+    if user.rol != 'DOCENTE' or not hasattr(user, 'perfil_docente'):
+        return Response({'error': 'Acceso solo para docentes.'}, status=status.HTTP_403_FORBIDDEN)
+
+    data = request.data
+    estudiante_id = data.get('estudiante_id')
+    trimestre = str(data.get('trimestre', '1'))
+    accion = data.get('accion')  # 'generar' | 'entregar' | 'corregir'
+    observaciones = (data.get('observaciones') or '').strip()
+    motivo = (data.get('motivo') or 'Corrección de calificaciones').strip()
+
+    estudiante = get_object_or_404(Estudiante, id=estudiante_id)
+    permiso_ok, err_msg = verificar_permiso_docente(user, estudiante=estudiante)
+    if not permiso_ok:
+        return Response({'error': err_msg}, status=status.HTTP_403_FORBIDDEN)
+
+    resumen = calcular_resumen_academico_estudiante(estudiante, trimestre=trimestre)
+    inscripcion = EstudianteCurso.objects.filter(estudiante=estudiante, estado='ACTIVO').select_related('curso', 'curso__colegio').first()
+    curso = inscripcion.curso if inscripcion else Curso.objects.first()
+    colegio = curso.colegio if curso else Colegio.objects.first()
+
+    boletin, created = BoletinTrimestral.objects.get_or_create(
+        estudiante=estudiante,
+        trimestre=trimestre,
+        gestion=curso.anio_lectivo if curso else '2026',
+        defaults={
+            'curso': curso,
+            'colegio': colegio,
+            'docente_tutor': user.perfil_docente,
+            'estado': 'BORRADOR',
+            'promedio_general': resumen['promedio_general'],
+            'datos_academicos': resumen,
+            'generado_por': user
+        }
+    )
+
+    if accion == 'generar':
+        boletin.estado = 'GENERADO'
+        boletin.promedio_general = resumen['promedio_general']
+        boletin.datos_academicos = resumen
+        boletin.fecha_generacion = timezone.now()
+        if observaciones:
+            boletin.observaciones = observaciones
+        boletin.save()
+        msg = f"Boletín del {trimestre}er Trimestre generado exitosamente."
+
+    elif accion == 'entregar':
+        boletin.estado = 'ENTREGADO'
+        boletin.promedio_general = resumen['promedio_general']
+        boletin.datos_academicos = resumen
+        boletin.fecha_entrega = timezone.now()
+        if observaciones:
+            boletin.observaciones = observaciones
+        boletin.save()
+        msg = f"Boletín entregado oficialmente (Versión {boletin.version})."
+
+    elif accion == 'corregir':
+        # Conservar versión anterior en historial
+        BoletinVersion.objects.create(
+            boletin=boletin,
+            numero_version=boletin.version,
+            estado_en_version=boletin.estado,
+            promedio_general=boletin.promedio_general,
+            datos_academicos=boletin.datos_academicos,
+            motivo_correccion=motivo,
+            modificado_por=user,
+            fecha_version=timezone.now()
+        )
+        boletin.version += 1
+        boletin.estado = 'CORREGIDO'
+        boletin.promedio_general = resumen['promedio_general']
+        boletin.datos_academicos = resumen
+        boletin.observaciones = f"Versión corregida (v{boletin.version}) el {timezone.now().strftime('%d/%m/%Y %H:%M')} por Prof. {user.nombre_completo}: {motivo}"
+        boletin.save()
+        msg = f"Boletín corregido generado con éxito (Versión {boletin.version}). Historial preservado."
+    else:
+        return Response({'error': f"Acción inválida: '{accion}'. Opciones: generar, entregar, corregir."}, status=status.HTTP_400_BAD_REQUEST)
+
+    return Response({
+        'message': msg,
+        'boletin': BoletinTrimestralSerializer(boletin).data
+    })
+
 
 
 @api_view(['POST'])

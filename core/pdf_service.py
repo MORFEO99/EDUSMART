@@ -345,11 +345,14 @@ def generate_student_boletin_pdf(estudiante, curso=None):
     ]))
     story.append(eval_band)
 
-    # 5. RECOLECCIÓN DE CALIFICACIONES REALES DEL ESTUDIANTE
+    # 5. RECOLECCIÓN DE CALIFICACIONES REALES DEL ESTUDIANTE (POR TRIMESTRE)
+    from .calculo_academico import determinar_trimestre
     califs_qs = Calificacion.objects.filter(entrega__estudiante=estudiante).select_related(
         'entrega__tarea', 'entrega__tarea__espacio', 'entrega__tarea__espacio__materia'
     )
-    notas_por_materia = {}
+    notas_por_materia_t1 = {}
+    notas_por_materia_t2 = {}
+    notas_por_materia_t3 = {}
     for c in califs_qs:
         esp = c.entrega.tarea.espacio
         if not esp:
@@ -359,19 +362,44 @@ def generate_student_boletin_pdf(estudiante, curso=None):
             nom = esp.materia.nombre.lower()
         elif esp.nombre:
             nom = esp.nombre.lower()
-        if nom:
-            notas_por_materia.setdefault(nom, []).append(float(c.nota))
+        if not nom:
+            continue
+        f = c.entrega.tarea.fecha_limite or c.entrega.tarea.fecha_publicacion
+        trim = determinar_trimestre(f)
+        if trim == '1':
+            notas_por_materia_t1.setdefault(nom, []).append(float(c.nota))
+        elif trim == '2':
+            notas_por_materia_t2.setdefault(nom, []).append(float(c.nota))
+        elif trim == '3':
+            notas_por_materia_t3.setdefault(nom, []).append(float(c.nota))
 
-    # Promedios por materia registrada
-    promedios_materias = {k: round(sum(v)/len(v)) for k, v in notas_por_materia.items()}
+    proms_t1 = {k: round(sum(v)/len(v)) for k, v in notas_por_materia_t1.items()}
+    proms_t2 = {k: round(sum(v)/len(v)) for k, v in notas_por_materia_t2.items()}
+    proms_t3 = {k: round(sum(v)/len(v)) for k, v in notas_por_materia_t3.items()}
 
-    def get_area_grade(area_dict):
-        # Buscar coincidencia por keys
-        for key in area_dict['keys']:
-            for subj, avg in promedios_materias.items():
-                if key in subj:
-                    return avg
-        return None
+    def get_area_grades(area_dict):
+        def find_in(prom_map):
+            for key in area_dict['keys']:
+                for subj, avg in prom_map.items():
+                    if key in subj:
+                        return avg
+            return None
+
+        g1 = find_in(proms_t1)
+        g2 = find_in(proms_t2)
+        g3 = find_in(proms_t3)
+
+        valid_gs = [g for g in [g1, g2, g3] if g is not None]
+        anual = round(sum(valid_gs) / len(valid_gs)) if valid_gs else None
+        literal = numero_a_literal(anual) if anual is not None else "---"
+
+        return {
+            't1': str(int(round(g1))) if g1 is not None else "-",
+            't2': str(int(round(g2))) if g2 is not None else "-",
+            't3': str(int(round(g3))) if g3 is not None else "-",
+            'anual': str(int(round(anual))) if anual is not None else "-",
+            'literal': literal
+        }
 
     # 6. CONSTRUCCIÓN DE LA TABLA PRINCIPAL DE EVALUACIÓN
     # Columnas:
@@ -405,28 +433,16 @@ def generate_student_boletin_pdf(estudiante, curso=None):
 
     # Agregar las 12 filas de áreas curriculares
     for area in AREAS_SEP_BOLIVIA:
-        grade = get_area_grade(area)
-        if grade is not None:
-            t1_val = str(int(round(grade)))
-            t2_val = "-"
-            t3_val = "-"
-            num_val = "-"
-            lit_val = "---"
-        else:
-            t1_val = "-"
-            t2_val = "-"
-            t3_val = "-"
-            num_val = "-"
-            lit_val = "---"
+        grades = get_area_grades(area)
 
         row = [
             Paragraph(f"<b>{area['campo']}</b>", style_campo),
             Paragraph(area['nombre'], style_area),
-            Paragraph(t1_val, style_score),
-            Paragraph(t2_val, style_score_reg),
-            Paragraph(t3_val, style_score_reg),
-            Paragraph(num_val, style_score),
-            Paragraph(lit_val, style_lit)
+            Paragraph(grades['t1'], style_score),
+            Paragraph(grades['t2'], style_score_reg),
+            Paragraph(grades['t3'], style_score_reg),
+            Paragraph(grades['anual'], style_score),
+            Paragraph(grades['literal'], style_lit)
         ]
         table_data.append(row)
 

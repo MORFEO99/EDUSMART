@@ -3,7 +3,8 @@ from .models import (
     Usuario, Docente, Estudiante, Espacio, MiembroEspacio,
     Tarea, Material, Entrega, VersionEntrega, Calificacion, Retroalimentacion,
     ProgresoAcademico, Notificacion, AvisoEspacio, RecursoEspacio,
-    ExtensionFechaTarea, PlantillaTarea
+    ExtensionFechaTarea, PlantillaTarea, HistorialCalificacion,
+    BoletinTrimestral, BoletinVersion
 )
 
 class UsuarioSerializer(serializers.ModelSerializer):
@@ -139,6 +140,13 @@ class CalificacionSerializer(serializers.ModelSerializer):
         except Exception:
             pass
         return ''
+
+# Keep the original update serializer for PATCH endpoints
+class CalificacionUpdateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Calificacion
+        fields = ['id', 'nota']
+        read_only_fields = ['id']
 
 
 class VersionEntregaSerializer(serializers.ModelSerializer):
@@ -407,3 +415,104 @@ class PlantillaTareaSerializer(serializers.ModelSerializer):
     class Meta:
         model = PlantillaTarea
         fields = ['id', 'docente', 'titulo', 'descripcion', 'indicaciones', 'puntaje_maximo', 'criterios_json', 'fecha_creacion']
+
+
+class HistorialCalificacionSerializer(serializers.ModelSerializer):
+    estudiante_nombre = serializers.SerializerMethodField()
+    docente_nombre = serializers.SerializerMethodField()
+    materia_nombre = serializers.SerializerMethodField()
+    tarea_titulo = serializers.SerializerMethodField()
+    usuario_nombre = serializers.SerializerMethodField()
+    fecha_formateada = serializers.SerializerMethodField()
+
+    class Meta:
+        model = HistorialCalificacion
+        fields = [
+            'id', 'calificacion_id', 'estudiante_id', 'estudiante_nombre',
+            'docente_nombre', 'materia_nombre', 'tarea_id', 'tarea_titulo',
+            'trimestre', 'nota_anterior', 'nota_nueva', 'fecha_cambio',
+            'fecha_formateada', 'motivo', 'usuario_nombre'
+        ]
+
+    def get_estudiante_nombre(self, obj):
+        if obj.estudiante:
+            return obj.estudiante.usuario.nombre_completo
+        if obj.calificacion and hasattr(obj.calificacion, 'entrega'):
+            return obj.calificacion.entrega.estudiante.usuario.nombre_completo
+        return 'Estudiante'
+
+    def get_docente_nombre(self, obj):
+        return obj.docente.usuario.nombre_completo if obj.docente else 'Docente'
+
+    def get_materia_nombre(self, obj):
+        if obj.materia:
+            return obj.materia.nombre
+        if obj.tarea and obj.tarea.espacio:
+            return obj.tarea.espacio.materia.nombre if obj.tarea.espacio.materia else obj.tarea.espacio.nombre
+        return 'General'
+
+    def get_tarea_titulo(self, obj):
+        if obj.tarea:
+            return obj.tarea.titulo
+        if obj.calificacion and hasattr(obj.calificacion, 'entrega'):
+            return obj.calificacion.entrega.tarea.titulo
+        return 'Actividad'
+
+    def get_usuario_nombre(self, obj):
+        return obj.usuario.nombre_completo if obj.usuario else (obj.docente.usuario.nombre_completo if obj.docente else 'Sistema')
+
+    def get_fecha_formateada(self, obj):
+        return obj.fecha_cambio.strftime('%d/%m/%Y %H:%M') if obj.fecha_cambio else ''
+
+
+class BoletinVersionSerializer(serializers.ModelSerializer):
+    modificado_por_nombre = serializers.SerializerMethodField()
+    fecha_formateada = serializers.SerializerMethodField()
+
+    class Meta:
+        model = BoletinVersion
+        fields = [
+            'id', 'numero_version', 'estado_en_version', 'promedio_general',
+            'datos_academicos', 'motivo_correccion', 'modificado_por_nombre',
+            'fecha_version', 'fecha_formateada'
+        ]
+
+    def get_modificado_por_nombre(self, obj):
+        return obj.modificado_por.nombre_completo if obj.modificado_por else 'Docente'
+
+    def get_fecha_formateada(self, obj):
+        return obj.fecha_version.strftime('%d/%m/%Y %H:%M') if obj.fecha_version else ''
+
+
+class BoletinTrimestralSerializer(serializers.ModelSerializer):
+    estudiante_nombre = serializers.SerializerMethodField()
+    curso_nombre = serializers.SerializerMethodField()
+    colegio_nombre = serializers.SerializerMethodField()
+    generado_por_nombre = serializers.SerializerMethodField()
+    fecha_generacion_formateada = serializers.SerializerMethodField()
+    versiones = BoletinVersionSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = BoletinTrimestral
+        fields = [
+            'id', 'estudiante_id', 'estudiante_nombre', 'curso_id', 'curso_nombre',
+            'colegio_id', 'colegio_nombre', 'trimestre', 'gestion', 'estado',
+            'version', 'promedio_general', 'datos_academicos', 'observaciones',
+            'fecha_generacion', 'fecha_generacion_formateada', 'fecha_entrega',
+            'fecha_actualizacion', 'generado_por_nombre', 'versiones'
+        ]
+
+    def get_estudiante_nombre(self, obj):
+        return obj.estudiante.usuario.nombre_completo if obj.estudiante else ''
+
+    def get_curso_nombre(self, obj):
+        return str(obj.curso) if obj.curso else ''
+
+    def get_colegio_nombre(self, obj):
+        return obj.colegio.nombre if obj.colegio else ''
+
+    def get_generado_por_nombre(self, obj):
+        return obj.generado_por.nombre_completo if obj.generado_por else 'Docente'
+
+    def get_fecha_generacion_formateada(self, obj):
+        return obj.fecha_generacion.strftime('%d/%m/%Y %H:%M') if obj.fecha_generacion else ''

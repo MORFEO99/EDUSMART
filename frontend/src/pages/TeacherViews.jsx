@@ -6,7 +6,7 @@ import {
   BookOpen, CheckSquare, Square, Layers, Trash2, Edit3, X, TrendingUp,
   ChevronDown, ChevronUp, RefreshCw, EyeOff, Bell, ExternalLink, RotateCcw,
   Check, FileText, School, GraduationCap, Sparkles, Calculator, Target, Activity,
-  ArrowUpRight, ArrowDownRight
+  ArrowUpRight, ArrowDownRight, History, Edit, FileCheck, CheckCheck
 } from 'lucide-react';
 import apiFetch, { teacherAPI, commonAPI, topicTrackerAPI, aiPracticeAPI, analisisNumericoAPI } from '../api';
 import { Loading, EmptyState, Modal, Alert, ProgressBar, StatCard, MiniBarChart } from '../components';
@@ -23,54 +23,96 @@ export function GradeSubmissionModal({ entrega, onClose, onSuccess }) {
     if (!r) return '';
     return typeof r === 'object' ? (r.comentario || '') : String(r);
   })();
-  const [nota, setNota] = useState(initialNota !== null && initialNota !== undefined ? initialNota : '');
+  const isEditing = initialNota !== null && initialNota !== undefined && initialNota !== '';
+  const [nota, setNota] = useState(isEditing ? initialNota : '');
   const [retro, setRetro] = useState(initialRetro);
+  const [motivo, setMotivo] = useState(isEditing ? 'Corrección y reevaluación docente' : 'Calificación inicial de actividad');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [saved, setSaved] = useState(false);
+  const [savedData, setSavedData] = useState(null);
 
-  const handleSubmit = async (e) => {
+    const handleSubmit = async (e) => {
     e.preventDefault();
     const val = parseFloat(nota);
     if (isNaN(val) || val < 0 || val > 100) {
-      setError('La calificacion debe ser un valor numerico entre 0 y 100.');
+      setError('La calificación debe ser un valor numérico entre 0 y 100.');
       return;
     }
     setLoading(true);
     setError('');
     try {
-      await teacherAPI.gradeSubmission(entrega.entrega_id || entrega.id, {
-        nota: val,
-        retroalimentacion: retro
-      });
-      setSaved(true);
+      let res;
+      if (isEditing && entrega.calificacion && entrega.calificacion.id) {
+        // Editar calificación existente
+        res = await teacherAPI.editarCalificacion(entrega.calificacion.id, {
+          nota: val,
+          motivo: motivo.trim() || 'Actualización de calificación'
+        });
+      } else {
+        // Crear / calificar entrega nueva
+        res = await teacherAPI.gradeSubmission(entrega.entrega_id || entrega.id, {
+          nota: val,
+          retroalimentacion: retro,
+          motivo: motivo.trim() || 'Actualización de calificación'
+        });
+      }
+      setSavedData(res || { nota: val });
       setTimeout(() => {
         onSuccess?.();
         onClose?.();
-      }, 1000);
+      }, 1200);
     } catch (err) {
-      setError(err.message || 'Error al guardar la calificacion.');
+      setError(err.message || 'Error al guardar la calificación.');
+    } finally {
+      setLoading(false);
+    }
+  };
+    e.preventDefault();
+    const val = parseFloat(nota);
+    if (isNaN(val) || val < 0 || val > 100) {
+      setError('La calificación debe ser un valor numérico entre 0 y 100.');
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      const res = await teacherAPI.gradeSubmission(entrega.entrega_id || entrega.id, {
+        nota: val,
+        retroalimentacion: retro,
+        motivo: motivo.trim() || 'Actualización de calificación'
+      });
+      setSavedData(res || { nota: val });
+      setTimeout(() => {
+        onSuccess?.();
+        onClose?.();
+      }, 1200);
+    } catch (err) {
+      setError(err.message || 'Error al guardar la calificación.');
     } finally {
       setLoading(false);
     }
   };
 
-  if (saved) {
+  if (savedData) {
     return (
       <div style={{ textAlign: 'center', padding: '24px 10px' }}>
         <div style={{
-          width: 50, height: 50, backgroundColor: '#DFF6DD',
-          borderRadius: '50%', color: '#107C41', display: 'flex',
+          width: 52, height: 52, backgroundColor: '#D1FAE5',
+          borderRadius: '50%', color: '#059669', display: 'flex',
           alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px'
         }}>
-          <CheckCircle size={26} />
+          <CheckCircle size={28} />
         </div>
-        <h3 style={{ fontSize: '15px', fontWeight: 600, color: '#107C41', marginBottom: 4 }}>
-          Calificacion guardada
+        <h3 style={{ fontSize: '16px', fontWeight: 800, color: '#065F46', marginBottom: 6 }}>
+          {isEditing ? 'Calificación Corregida y Sincronizada' : 'Calificación Guardada Exitosamente'}
         </h3>
-        <p style={{ color: '#616161', fontSize: '12.5px' }}>
-          La nota y retroalimentacion se registraron en el expediente de {entrega.estudiante_nombre}.
+        <p style={{ color: '#475569', fontSize: '13px', lineHeight: 1.5, margin: '0 0 10px' }}>
+          La nota <strong>{nota}/100</strong> se guardó en la base de datos.<br />
+          Se recalculó automáticamente el promedio de la materia y el boletín trimestral.
         </p>
+        <div style={{ fontSize: 11.5, color: '#059669', fontWeight: 700, background: '#ECFDF5', padding: '4px 12px', borderRadius: 20, display: 'inline-block' }}>
+          ✓ Historial de auditoría registrado
+        </div>
       </div>
     );
   }
@@ -80,24 +122,31 @@ export function GradeSubmissionModal({ entrega, onClose, onSuccess }) {
       {error && <Alert type="error" onClose={() => setError('')}>{error}</Alert>}
 
       {/* Student & Submission summary */}
-      <div style={{ background: '#FAF9F8', border: '1px solid #EDEBE9', borderRadius: '4px', padding: '12px 14px', marginBottom: 16 }}>
-        <div style={{ fontWeight: 600, fontSize: '13.5px', color: '#242424' }}>{entrega.estudiante_nombre}</div>
-        <div style={{ fontSize: '11.5px', color: '#616161', marginTop: 2 }}>
-          Matricula: {entrega.estudiante_matricula} - Entregado el {entrega.fecha_entrega}
+      <div style={{ background: '#FAF9F8', border: '1px solid #EDEBE9', borderRadius: '6px', padding: '12px 14px', marginBottom: 16 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+          <div style={{ fontWeight: 700, fontSize: '13.5px', color: '#1E293B' }}>{entrega.estudiante_nombre}</div>
+          {isEditing && (
+            <span style={{ fontSize: 11.5, fontWeight: 700, background: '#FEF3C7', color: '#B45309', padding: '2px 8px', borderRadius: 4, border: '1px solid #FDE68A' }}>
+              Calificación actual: {initialNota}/100
+            </span>
+          )}
         </div>
-        <div style={{ fontSize: '12px', color: '#5B5FC7', fontWeight: 600, marginTop: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
-          <Paperclip size={13} /> {entrega.archivo_nombre}
+        <div style={{ fontSize: '11.5px', color: '#64748B', marginTop: 2 }}>
+          Matrícula: {entrega.estudiante_matricula} · Tarea: <strong>{entrega.tarea_titulo}</strong>
+        </div>
+        <div style={{ fontSize: '12px', color: '#1E3A8A', fontWeight: 600, marginTop: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
+          <Paperclip size={13} /> {entrega.archivo_nombre || 'documento_entrega.pdf'}
         </div>
         {entrega.observaciones && (
-          <p style={{ fontSize: '11.5px', color: '#616161', marginTop: 8, fontStyle: 'italic', borderLeft: '2px solid #5B5FC7', paddingLeft: 8 }}>
+          <p style={{ fontSize: '11.5px', color: '#475569', marginTop: 8, fontStyle: 'italic', borderLeft: '3px solid #3B82F6', paddingLeft: 8 }}>
             Nota del alumno: "{entrega.observaciones}"
           </p>
         )}
       </div>
 
       <div className="form-group">
-        <label className="form-label">
-          Calificacion (Escala 0 a 100) <span className="required">*</span>
+        <label className="form-label" style={{ fontWeight: 700 }}>
+          Calificación (Escala 0 a 100) <span className="required">*</span>
         </label>
         <input
           className="form-control"
@@ -105,21 +154,37 @@ export function GradeSubmissionModal({ entrega, onClose, onSuccess }) {
           min="0"
           max="100"
           step="0.5"
-          placeholder="Ej: 90"
+          placeholder="Ej: 95"
           value={nota}
           onChange={(e) => setNota(e.target.value)}
           autoFocus
+          required
         />
       </div>
 
       <div className="form-group">
-        <label className="form-label">
-          Retroalimentacion formativa y observaciones pedagogicas
+        <label className="form-label" style={{ fontWeight: 700 }}>
+          Motivo de la calificación / modificación <span className="required">*</span>
+        </label>
+        <input
+          className="form-control"
+          type="text"
+          placeholder="Ej: Corrección de cálculo, revisión de informe adjunto, rúbrica reevaluada..."
+          value={motivo}
+          onChange={(e) => setMotivo(e.target.value)}
+          required
+        />
+        <span style={{ fontSize: 11, color: '#64748B' }}>Este motivo queda registrado en el historial oficial de auditoría.</span>
+      </div>
+
+      <div className="form-group">
+        <label className="form-label" style={{ fontWeight: 700 }}>
+          Retroalimentación formativa y observaciones pedagógicas
         </label>
         <textarea
           className="form-control"
-          rows={4}
-          placeholder="Escribe comentarios especificos, fortalezas del trabajo y aspectos a mejorar para el estudiante..."
+          rows={3}
+          placeholder="Escribe comentarios específicos, fortalezas del trabajo y aspectos a mejorar para el estudiante..."
           value={retro}
           onChange={(e) => setRetro(e.target.value)}
         />
@@ -127,9 +192,9 @@ export function GradeSubmissionModal({ entrega, onClose, onSuccess }) {
 
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 20 }}>
         <button type="button" className="btn btn-secondary" onClick={onClose}>Cancelar</button>
-        <button type="submit" className="btn btn-primary" disabled={loading}>
+        <button type="submit" className="btn btn-primary" disabled={loading} style={{ background: '#1E3A8A', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <Award size={14} />
-          {loading ? 'Guardando...' : 'Asignar calificacion'}
+          {loading ? 'Guardando...' : (isEditing ? 'Guardar y Sincronizar Corrección' : 'Asignar Calificación')}
         </button>
       </div>
     </form>
@@ -144,7 +209,42 @@ export function DevolverEntregaModal({ entrega, onClose, onSuccess }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSubmit = async (e) => {
+    const handleSubmit = async (e) => {
+    e.preventDefault();
+    const val = parseFloat(nota);
+    if (isNaN(val) || val < 0 || val > 100) {
+      setError('La calificación debe ser un valor numérico entre 0 y 100.');
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      let res;
+      if (isEditing && entrega.calificacion && entrega.calificacion.id) {
+        // Editar calificación existente
+        res = await teacherAPI.editarCalificacion(entrega.calificacion.id, {
+          nota: val,
+          motivo: motivo.trim() || 'Actualización de calificación'
+        });
+      } else {
+        // Crear / calificar entrega nueva
+        res = await teacherAPI.gradeSubmission(entrega.entrega_id || entrega.id, {
+          nota: val,
+          retroalimentacion: retro,
+          motivo: motivo.trim() || 'Actualización de calificación'
+        });
+      }
+      setSavedData(res || { nota: val });
+      setTimeout(() => {
+        onSuccess?.();
+        onClose?.();
+      }, 1200);
+    } catch (err) {
+      setError(err.message || 'Error al guardar la calificación.');
+    } finally {
+      setLoading(false);
+    }
+  };
     e.preventDefault();
     if (!motivo.trim()) {
       setError('Por favor indica las observaciones o motivo de la devolucion.');
@@ -529,7 +629,42 @@ function AddTemaModal({ materiaId, onClose, onCreated }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSubmit = async (e) => {
+    const handleSubmit = async (e) => {
+    e.preventDefault();
+    const val = parseFloat(nota);
+    if (isNaN(val) || val < 0 || val > 100) {
+      setError('La calificación debe ser un valor numérico entre 0 y 100.');
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      let res;
+      if (isEditing && entrega.calificacion && entrega.calificacion.id) {
+        // Editar calificación existente
+        res = await teacherAPI.editarCalificacion(entrega.calificacion.id, {
+          nota: val,
+          motivo: motivo.trim() || 'Actualización de calificación'
+        });
+      } else {
+        // Crear / calificar entrega nueva
+        res = await teacherAPI.gradeSubmission(entrega.entrega_id || entrega.id, {
+          nota: val,
+          retroalimentacion: retro,
+          motivo: motivo.trim() || 'Actualización de calificación'
+        });
+      }
+      setSavedData(res || { nota: val });
+      setTimeout(() => {
+        onSuccess?.();
+        onClose?.();
+      }, 1200);
+    } catch (err) {
+      setError(err.message || 'Error al guardar la calificación.');
+    } finally {
+      setLoading(false);
+    }
+  };
     e.preventDefault();
     if (!form.titulo.trim()) { setError('El Título es obligatorio.'); return; }
     setLoading(true); setError('');
@@ -1499,7 +1634,42 @@ export function CreateTaskForm({ onSuccess, onCancel }) {
 
   const setF = (k, v) => setForm(p => ({ ...p, [k]: v }));
 
-  const handleSubmit = async (e) => {
+    const handleSubmit = async (e) => {
+    e.preventDefault();
+    const val = parseFloat(nota);
+    if (isNaN(val) || val < 0 || val > 100) {
+      setError('La calificación debe ser un valor numérico entre 0 y 100.');
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      let res;
+      if (isEditing && entrega.calificacion && entrega.calificacion.id) {
+        // Editar calificación existente
+        res = await teacherAPI.editarCalificacion(entrega.calificacion.id, {
+          nota: val,
+          motivo: motivo.trim() || 'Actualización de calificación'
+        });
+      } else {
+        // Crear / calificar entrega nueva
+        res = await teacherAPI.gradeSubmission(entrega.entrega_id || entrega.id, {
+          nota: val,
+          retroalimentacion: retro,
+          motivo: motivo.trim() || 'Actualización de calificación'
+        });
+      }
+      setSavedData(res || { nota: val });
+      setTimeout(() => {
+        onSuccess?.();
+        onClose?.();
+      }, 1200);
+    } catch (err) {
+      setError(err.message || 'Error al guardar la calificación.');
+    } finally {
+      setLoading(false);
+    }
+  };
     e.preventDefault();
     if (!form.titulo || !form.fecha_limite || !form.curso_id) {
       setError('Completa los campos obligatorios: Colegio/Curso/Materia, Título y Fecha límite.');
@@ -2869,6 +3039,10 @@ export function TeacherGradebookView({ onNavigate }) {
   const [search, setSearch] = useState('');
   const [reportStudent, setReportStudent] = useState(null);
   const [analisisStudent, setAnalisisStudent] = useState(null);
+  const [gradesStudent, setGradesStudent] = useState(null);
+  const [boletinStudent, setBoletinStudent] = useState(null);
+  const [auditStudent, setAuditStudent] = useState(null);
+  const [showGeneralAudit, setShowGeneralAudit] = useState(false);
 
   const exportToCSV = () => {
     if (!students || students.length === 0) return;
@@ -2933,6 +3107,15 @@ export function TeacherGradebookView({ onNavigate }) {
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
+
+            <button
+              className="btn btn-secondary btn-sm"
+              onClick={() => setShowGeneralAudit(true)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, height: 34, color: '#4338CA', borderColor: '#C7D2FE', background: '#EEF2FF' }}
+              title="Ver historial de auditoría de calificaciones de esta materia/curso"
+            >
+              <History size={13} /> Historial Auditoría
+            </button>
 
             <button
               className="btn btn-secondary btn-sm"
@@ -3016,7 +3199,31 @@ export function TeacherGradebookView({ onNavigate }) {
                       </span>
                     </td>
                     <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
-                      <div style={{ display: 'inline-flex', gap: 6 }}>
+                      <div style={{ display: 'inline-flex', gap: 5, flexWrap: 'wrap' }}>
+                        <button
+                          className="btn btn-primary btn-sm"
+                          style={{ fontSize: 11, padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: 4, background: '#1E3A8A' }}
+                          onClick={() => setGradesStudent(s)}
+                          title="Gestionar y corregir calificaciones del estudiante"
+                        >
+                          <Edit size={11} /> Notas
+                        </button>
+                        <button
+                          className="btn btn-outline btn-sm"
+                          style={{ fontSize: 11, padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: 4, color: '#059669', borderColor: '#A7F3D0', background: '#ECFDF5' }}
+                          onClick={() => setBoletinStudent(s)}
+                          title="Gestionar, previsualizar y versionar boletín trimestral"
+                        >
+                          <FileCheck size={11} /> Boletín
+                        </button>
+                        <button
+                          className="btn btn-outline btn-sm"
+                          style={{ fontSize: 11, padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: 4, color: '#4338CA', borderColor: '#C7D2FE', background: '#F5F3FF' }}
+                          onClick={() => setAuditStudent(s)}
+                          title="Historial de modificaciones de notas de este estudiante"
+                        >
+                          <History size={11} /> Auditoría
+                        </button>
                         <button
                           className="btn btn-outline btn-sm"
                           style={{ fontSize: 11, padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: 4, color: '#0284C7', borderColor: '#BAE6FD' }}
@@ -3067,6 +3274,73 @@ export function TeacherGradebookView({ onNavigate }) {
           <ModalAnaliticaEstudiante
             student={analisisStudent}
             onClose={() => setAnalisisStudent(null)}
+          />
+        </Modal>
+      )}
+
+      {/* Modal: Gestión y Modificación Directa de Notas */}
+      {gradesStudent && (
+        <Modal
+          open={true}
+          onClose={() => setGradesStudent(null)}
+          title={`Gestión y Modificación de Notas — ${gradesStudent.nombre_completo}`}
+        >
+          <StudentGradesEditorModal
+            student={gradesStudent}
+            materiaActual={materiaActual}
+            cursoActual={cursoActual}
+            onClose={() => setGradesStudent(null)}
+            onSuccess={() => {
+              selectCombo(colegioActual?.id, cursoActual?.curso_id, materiaActual?.materia_id);
+            }}
+          />
+        </Modal>
+      )}
+
+      {/* Modal: Boletín Trimestral y Control de Versiones */}
+      {boletinStudent && (
+        <Modal
+          open={true}
+          onClose={() => setBoletinStudent(null)}
+          title={`Boletín Trimestral — ${boletinStudent.nombre_completo}`}
+        >
+          <BoletinManagerModal
+            student={boletinStudent}
+            cursoActual={cursoActual}
+            onClose={() => setBoletinStudent(null)}
+            onUpdated={() => {
+              selectCombo(colegioActual?.id, cursoActual?.curso_id, materiaActual?.materia_id);
+            }}
+          />
+        </Modal>
+      )}
+
+      {/* Modal: Historial de Auditoría Individual */}
+      {auditStudent && (
+        <Modal
+          open={true}
+          onClose={() => setAuditStudent(null)}
+          title={`Historial de Auditoría de Calificaciones — ${auditStudent.nombre_completo}`}
+        >
+          <AuditHistoryModal
+            student={auditStudent}
+            materiaId={materiaActual?.materia_id}
+            onClose={() => setAuditStudent(null)}
+          />
+        </Modal>
+      )}
+
+      {/* Modal: Historial de Auditoría General de la Materia */}
+      {showGeneralAudit && (
+        <Modal
+          open={true}
+          onClose={() => setShowGeneralAudit(false)}
+          title={`Historial de Auditoría de Calificaciones — ${materiaActual?.materia_nombre || 'Materia'}`}
+        >
+          <AuditHistoryModal
+            materiaId={materiaActual?.materia_id}
+            cursoId={cursoActual?.curso_id}
+            onClose={() => setShowGeneralAudit(false)}
           />
         </Modal>
       )}
@@ -3238,6 +3512,706 @@ function SendReportModal({ student, onClose }) {
         >
           <Send size={14} /> {sending ? 'Enviando...' : 'Enviar reporte'}
         </button>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================
+// MODAL: GESTIÓN Y MODIFICACIÓN DIRECTA DE NOTAS DOCENTE
+// ============================================================
+function StudentGradesEditorModal({ student, materiaActual, cursoActual, onClose, onSuccess }) {
+  const [trimestre, setTrimestre] = useState('1');
+  const [loading, setLoading] = useState(true);
+  const [boletinData, setBoletinData] = useState(null);
+  const [editingTarea, setEditingTarea] = useState(null);
+  const [nuevaNota, setNuevaNota] = useState('');
+  const [motivo, setMotivo] = useState('');
+  const [retro, setRetro] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await teacherAPI.boletines({ estudiante_id: student.id, trimestre });
+      setBoletinData(res);
+    } catch (err) {
+      setError(err.message || 'Error al cargar calificaciones del estudiante.');
+    } finally {
+      setLoading(false);
+    }
+  }, [student.id, trimestre]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const startEdit = (act) => {
+    setEditingTarea(act);
+    setNuevaNota(act.nota !== null && act.nota !== undefined ? String(act.nota) : '');
+    setMotivo('Corrección y reevaluación docente');
+    setRetro(act.retroalimentacion || '');
+    setError('');
+    setSuccessMsg('');
+  };
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    const val = parseFloat(nuevaNota);
+    if (isNaN(val) || val < 0 || val > 100) {
+      setError('La calificación debe estar entre 0 y 100.');
+      return;
+    }
+    if (!motivo.trim()) {
+      setError('Debe registrar obligatoriamente el motivo de la modificación para el historial de auditoría.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      await teacherAPI.modificarActividad({
+        estudiante_id: student.id,
+        tarea_id: editingTarea.id,
+        nota: val,
+        motivo: motivo.trim(),
+        retroalimentacion: retro.trim()
+      });
+      setSuccessMsg(`✓ Calificación actualizada a ${val}/100. Promedios recalculados.`);
+      setEditingTarea(null);
+      await loadData();
+      onSuccess?.();
+    } catch (err) {
+      setError(err.message || 'Error al guardar la modificación.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const materias = boletinData?.datos_academicos?.materias || [];
+  const materiaFiltrada = materiaActual
+    ? materias.filter(m => String(m.materia_id) === String(materiaActual.materia_id))
+    : materias;
+  const listaMaterias = materiaFiltrada.length > 0 ? materiaFiltrada : materias;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* Header Info */}
+      <div style={{
+        background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 8,
+        padding: '12px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{
+            width: 38, height: 38, borderRadius: '50%', background: '#1E3A8A', color: '#fff',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13
+          }}>
+            {student.nombre_completo.slice(0, 2).toUpperCase()}
+          </div>
+          <div>
+            <div style={{ fontWeight: 800, fontSize: 14, color: '#0F172A' }}>{student.nombre_completo}</div>
+            <div style={{ fontSize: 11.5, color: '#64748B' }}>
+              Matrícula: {student.matricula} · {cursoActual?.curso_nombre}
+            </div>
+          </div>
+        </div>
+        <div style={{ textAlign: 'right' }}>
+          <div style={{ fontSize: 11, color: '#64748B', fontWeight: 600 }}>Promedio Trimestral</div>
+          <div style={{ fontSize: 18, fontWeight: 900, color: '#1E3A8A' }}>
+            {boletinData?.promedio_general != null ? `${boletinData.promedio_general}/100` : '-'}
+          </div>
+        </div>
+      </div>
+
+      {/* Trimestre Selector */}
+      <div style={{ display: 'flex', gap: 8, borderBottom: '1px solid #E2E8F0', paddingBottom: 8 }}>
+        {[
+          { id: '1', label: '1er Trimestre' },
+          { id: '2', label: '2do Trimestre' },
+          { id: '3', label: '3er Trimestre' },
+        ].map(t => (
+          <button
+            key={t.id}
+            onClick={() => setTrimestre(t.id)}
+            style={{
+              padding: '6px 14px', borderRadius: 6, fontSize: 12, fontWeight: 700,
+              background: trimestre === t.id ? '#1E3A8A' : '#F1F5F9',
+              color: trimestre === t.id ? '#FFFFFF' : '#475569',
+              border: 'none', cursor: 'pointer'
+            }}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {error && <Alert type="error" onClose={() => setError('')}>{error}</Alert>}
+      {successMsg && <Alert type="success" onClose={() => setSuccessMsg('')}>{successMsg}</Alert>}
+
+      {/* Editing Box */}
+      {editingTarea && (
+        <form onSubmit={handleSave} style={{
+          background: '#EFF6FF', border: '1.5px solid #93C5FD', borderRadius: 8,
+          padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontWeight: 800, fontSize: 13, color: '#1E40AF', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Edit size={14} /> Modificando: {editingTarea.titulo}
+            </span>
+            <button type="button" onClick={() => setEditingTarea(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748B' }}>
+              <X size={15} />
+            </button>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: 10 }}>
+            <div>
+              <label style={{ fontSize: 11, fontWeight: 700, color: '#1E3A8A', display: 'block', marginBottom: 3 }}>
+                Nueva Nota (0-100) *
+              </label>
+              <input
+                className="form-control"
+                type="number"
+                min="0"
+                max="100"
+                step="0.5"
+                value={nuevaNota}
+                onChange={e => setNuevaNota(e.target.value)}
+                required
+                autoFocus
+                style={{ height: 34, fontSize: 13, fontWeight: 700 }}
+              />
+            </div>
+            <div>
+              <label style={{ fontSize: 11, fontWeight: 700, color: '#1E3A8A', display: 'block', marginBottom: 3 }}>
+                Motivo de modificación (Auditoría) *
+              </label>
+              <input
+                className="form-control"
+                type="text"
+                value={motivo}
+                onChange={e => setMotivo(e.target.value)}
+                placeholder="Ej: Corrección de cálculo, rúbrica reevaluada, revisión de apelación..."
+                required
+                style={{ height: 34, fontSize: 12.5 }}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label style={{ fontSize: 11, fontWeight: 700, color: '#1E3A8A', display: 'block', marginBottom: 3 }}>
+              Retroalimentación pedagógica al alumno (Opcional)
+            </label>
+            <input
+              className="form-control"
+              type="text"
+              value={retro}
+              onChange={e => setRetro(e.target.value)}
+              placeholder="Comentarios u observaciones para el estudiante..."
+              style={{ height: 32, fontSize: 12 }}
+            />
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingTarea(null)} disabled={saving}>
+              Cancelar
+            </button>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={saving} style={{ background: '#1E3A8A', fontWeight: 700 }}>
+              {saving ? 'Guardando...' : 'Guardar y Recalcular'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* List of Subjects & Activities */}
+      {loading ? (
+        <Loading text="Cargando actividades y notas..." />
+      ) : listaMaterias.length === 0 ? (
+        <EmptyState icon={BookOpen} title="Sin materias ni actividades" description="No hay actividades asignadas para este trimestre." />
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxHeight: '55vh', overflowY: 'auto' }}>
+          {listaMaterias.map(mat => (
+            <div key={mat.materia_id} style={{ border: '1px solid #E2E8F0', borderRadius: 8, overflow: 'hidden' }}>
+              <div style={{
+                background: '#F1F5F9', padding: '10px 14px', display: 'flex',
+                justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #E2E8F0'
+              }}>
+                <span style={{ fontWeight: 800, fontSize: 13, color: '#0F172A', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <BookOpen size={14} style={{ color: '#1E3A8A' }} /> {mat.materia_nombre}
+                </span>
+                <span style={{
+                  fontSize: 12, fontWeight: 800, padding: '2px 8px', borderRadius: 6,
+                  background: mat.promedio_materia >= 51 ? '#ECFDF5' : '#FEF2F2',
+                  color: mat.promedio_materia >= 51 ? '#065F46' : '#991B1B',
+                  border: `1px solid ${mat.promedio_materia >= 51 ? '#A7F3D0' : '#FECACA'}`
+                }}>
+                  Promedio: {mat.promedio_materia != null ? `${mat.promedio_materia}/100` : '-'}
+                </span>
+              </div>
+
+              <div style={{ padding: '8px 12px' }}>
+                {(mat.actividades || []).length === 0 ? (
+                  <div style={{ fontSize: 12, color: '#94A3B8', fontStyle: 'italic', padding: 8 }}>
+                    Sin actividades evaluadas en este trimestre.
+                  </div>
+                ) : (
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                    <thead>
+                      <tr style={{ color: '#64748B', borderBottom: '1px solid #E2E8F0', textAlign: 'left' }}>
+                        <th style={{ padding: '6px 8px' }}>Actividad / Tarea</th>
+                        <th style={{ padding: '6px 8px', width: 90 }}>Estado</th>
+                        <th style={{ padding: '6px 8px', width: 90, textAlign: 'center' }}>Nota (/100)</th>
+                        <th style={{ padding: '6px 8px', width: 90, textAlign: 'center' }}>Acción</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {mat.actividades.map(act => (
+                        <tr key={act.id} style={{ borderBottom: '1px solid #F1F5F9' }}>
+                          <td style={{ padding: '8px' }}>
+                            <div style={{ fontWeight: 700, color: '#1E293B' }}>{act.titulo}</div>
+                            {act.retroalimentacion && (
+                              <div style={{ fontSize: 11, color: '#64748B', marginTop: 2, fontStyle: 'italic' }}>
+                                "{act.retroalimentacion}"
+                              </div>
+                            )}
+                          </td>
+                          <td style={{ padding: '8px' }}>
+                            <span style={{
+                              fontSize: 10.5, fontWeight: 700, padding: '2px 6px', borderRadius: 4,
+                              background: act.estado === 'CALIFICADO' ? '#ECFDF5' : '#FEF3C7',
+                              color: act.estado === 'CALIFICADO' ? '#065F46' : '#92400E'
+                            }}>
+                              {act.estado}
+                            </span>
+                          </td>
+                          <td style={{ padding: '8px', textAlign: 'center', fontWeight: 800, fontSize: 13 }}>
+                            {act.nota != null ? (
+                              <span style={{ color: act.nota >= 51 ? '#059669' : '#DC2626' }}>
+                                {act.nota}
+                              </span>
+                            ) : (
+                              <span style={{ color: '#94A3B8' }}>—</span>
+                            )}
+                          </td>
+                          <td style={{ padding: '8px', textAlign: 'center' }}>
+                            <button
+                              className="btn btn-outline btn-sm"
+                              onClick={() => startEdit(act)}
+                              style={{ fontSize: 11, padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                              title="Modificar o corregir nota de esta actividad"
+                            >
+                              <Edit size={11} /> {act.nota != null ? 'Corregir' : 'Calificar'}
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div style={{ display: 'flex', justifyContent: 'flex-end', borderTop: '1px solid #E2E8F0', paddingTop: 12 }}>
+        <button className="btn btn-secondary" onClick={onClose}>Cerrar</button>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================
+// MODAL: BOLETÍN TRIMESTRAL Y CONTROL DE VERSIONES
+// ============================================================
+function BoletinManagerModal({ student, cursoActual, onClose, onUpdated }) {
+  const [trimestre, setTrimestre] = useState('1');
+  const [loading, setLoading] = useState(true);
+  const [boletin, setBoletin] = useState(null);
+  const [actionLoading, setActionLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+  const [showCorreccionPrompt, setShowCorreccionPrompt] = useState(false);
+  const [motivoCorreccion, setMotivoCorreccion] = useState('');
+
+  const loadBoletin = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await teacherAPI.boletines({ estudiante_id: student.id, trimestre });
+      setBoletin(res);
+    } catch (err) {
+      setError(err.message || 'Error al cargar el boletín.');
+    } finally {
+      setLoading(false);
+    }
+  }, [student.id, trimestre]);
+
+  useEffect(() => {
+    loadBoletin();
+  }, [loadBoletin]);
+
+  const handleAction = async (accion) => {
+    if (accion === 'corregir' && !motivoCorreccion.trim()) {
+      setError('Debe especificar el motivo de la corrección del boletín entregado.');
+      return;
+    }
+    setActionLoading(true);
+    setError('');
+    setSuccessMsg('');
+    try {
+      const res = await teacherAPI.gestionarBoletin({
+        estudiante_id: student.id,
+        trimestre,
+        accion,
+        motivo: motivoCorreccion.trim()
+      });
+      setSuccessMsg(res.mensaje || 'Acción completada exitosamente.');
+      setShowCorreccionPrompt(false);
+      setMotivoCorreccion('');
+      await loadBoletin();
+      onUpdated?.();
+    } catch (err) {
+      setError(err.message || 'Error al gestionar el boletín.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const estadoBadge = (est, ver) => {
+    const map = {
+      'BORRADOR': { bg: '#FEF3C7', color: '#92400E', label: 'Borrador (No entregado)' },
+      'GENERADO': { bg: '#EFF6FF', color: '#1E40AF', label: 'Generado y Verificado' },
+      'ENTREGADO': { bg: '#ECFDF5', color: '#065F46', label: 'Entregado Oficialmente' },
+      'CORREGIDO': { bg: '#F3E8FF', color: '#6B21A8', label: `Corregido (Versión v${ver || 1})` },
+    };
+    const s = map[est] || map.BORRADOR;
+    return (
+      <span style={{
+        background: s.bg, color: s.color, padding: '3px 10px', borderRadius: 6,
+        fontSize: 11.5, fontWeight: 800, border: `1px solid ${s.color}33`, display: 'inline-flex', alignItems: 'center', gap: 5
+      }}>
+        <FileCheck size={13} /> {s.label}
+      </span>
+    );
+  };
+
+  const materias = boletin?.datos_academicos?.materias || [];
+  const versiones = boletin?.versiones_anteriores || [];
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* Selector de Trimestre */}
+      <div style={{ display: 'flex', gap: 8, borderBottom: '1px solid #E2E8F0', paddingBottom: 8 }}>
+        {[
+          { id: '1', label: '1er Trimestre' },
+          { id: '2', label: '2do Trimestre' },
+          { id: '3', label: '3er Trimestre' },
+        ].map(t => (
+          <button
+            key={t.id}
+            onClick={() => { setTrimestre(t.id); setShowCorreccionPrompt(false); }}
+            style={{
+              padding: '6px 14px', borderRadius: 6, fontSize: 12, fontWeight: 700,
+              background: trimestre === t.id ? '#1E3A8A' : '#F1F5F9',
+              color: trimestre === t.id ? '#FFFFFF' : '#475569',
+              border: 'none', cursor: 'pointer'
+            }}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {error && <Alert type="error" onClose={() => setError('')}>{error}</Alert>}
+      {successMsg && <Alert type="success" onClose={() => setSuccessMsg('')}>{successMsg}</Alert>}
+
+      {loading ? (
+        <Loading text="Cargando estado del boletín..." />
+      ) : boletin ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* Card Resumen del Boletín */}
+          <div style={{
+            background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: 10,
+            padding: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
+            display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12
+          }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                <span style={{ fontWeight: 800, fontSize: 15, color: '#0F172A' }}>
+                  Boletín T{trimestre} — Gestión {boletin.gestion}
+                </span>
+                {estadoBadge(boletin.estado, boletin.version)}
+              </div>
+              <div style={{ fontSize: 12, color: '#64748B' }}>
+                Estudiante: <strong>{student.nombre_completo}</strong> · Versión actual: <strong>v{boletin.version}</strong>
+              </div>
+            </div>
+
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontSize: 11, color: '#64748B', fontWeight: 600 }}>Promedio Oficial</div>
+              <div style={{ fontSize: 22, fontWeight: 900, color: boletin.promedio_general >= 51 ? '#059669' : '#DC2626' }}>
+                {boletin.promedio_general != null ? `${boletin.promedio_general}/100` : '-'}
+              </div>
+            </div>
+          </div>
+
+          {/* Prompt de Corrección Oficial si ya fue entregado */}
+          {showCorreccionPrompt && (
+            <div style={{
+              background: '#FDF4FF', border: '1.5px solid #E879F9', borderRadius: 8,
+              padding: '14px', display: 'flex', flexDirection: 'column', gap: 10
+            }}>
+              <div style={{ fontWeight: 800, fontSize: 13, color: '#86198F' }}>
+                Emitir Versión Corregida Oficial (Boletín ya Entregado)
+              </div>
+              <p style={{ fontSize: 12, color: '#701A75', margin: 0 }}>
+                El boletín entregado se archivará en el historial de versiones con sello de tiempo. Se emitirá una versión <strong>v{boletin.version + 1}</strong> con las notas actualizadas.
+              </p>
+              <input
+                className="form-control"
+                type="text"
+                placeholder="Motivo formal de la enmienda (ej: Corrección de nota de Física autorizada por dirección)..."
+                value={motivoCorreccion}
+                onChange={e => setMotivoCorreccion(e.target.value)}
+                style={{ fontSize: 12.5 }}
+                required
+              />
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button className="btn btn-secondary btn-sm" onClick={() => setShowCorreccionPrompt(false)}>Cancelar</button>
+                <button
+                  className="btn btn-sm"
+                  style={{ background: '#7E22CE', color: '#fff', fontWeight: 700 }}
+                  onClick={() => handleAction('corregir')}
+                  disabled={actionLoading || !motivoCorreccion.trim()}
+                >
+                  {actionLoading ? 'Procesando...' : 'Confirmar Emisión Corregida'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Tabla de Asignaturas y Notas del Boletín */}
+          <div style={{ border: '1px solid #E2E8F0', borderRadius: 8, overflow: 'hidden' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+              <thead>
+                <tr style={{ background: '#F8FAFC', color: '#475569', borderBottom: '2px solid #CBD5E1', textAlign: 'left' }}>
+                  <th style={{ padding: '8px 12px' }}>Asignatura / Materia</th>
+                  <th style={{ padding: '8px 12px', textAlign: 'center', width: 110 }}>Nota (/100)</th>
+                  <th style={{ padding: '8px 12px', textAlign: 'center', width: 130 }}>Estado</th>
+                </tr>
+              </thead>
+              <tbody>
+                {materias.map((m, idx) => (
+                  <tr key={m.materia_id || idx} style={{ borderBottom: '1px solid #E2E8F0', background: idx % 2 === 0 ? '#FFFFFF' : '#F8FAFC' }}>
+                    <td style={{ padding: '8px 12px', fontWeight: 600, color: '#1E293B' }}>{m.materia_nombre}</td>
+                    <td style={{ padding: '8px 12px', textAlign: 'center', fontWeight: 800, fontSize: 13, color: m.promedio_materia >= 51 ? '#059669' : '#DC2626' }}>
+                      {m.promedio_materia != null ? m.promedio_materia : '—'}
+                    </td>
+                    <td style={{ padding: '8px 12px', textAlign: 'center' }}>
+                      <span style={{
+                        fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 4,
+                        background: m.promedio_materia >= 51 ? '#ECFDF5' : '#FEF2F2',
+                        color: m.promedio_materia >= 51 ? '#065F46' : '#991B1B'
+                      }}>
+                        {m.promedio_materia >= 51 ? 'Aprobado' : 'Reprobado / Riesgo'}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Historial de Versiones Anteriores si existen */}
+          {versiones.length > 0 && (
+            <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 8, padding: '12px' }}>
+              <div style={{ fontWeight: 800, fontSize: 12.5, color: '#334155', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <History size={13} /> Historial de Versiones y Enmiendas Anteriores
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {versiones.map(v => (
+                  <div key={v.id} style={{
+                    fontSize: 11.5, background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: 6,
+                    padding: '8px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6
+                  }}>
+                    <div>
+                      <span style={{ fontWeight: 800, color: '#1E3A8A' }}>Versión v{v.numero_version}</span>
+                      <span style={{ color: '#64748B' }}> · Promedio: <strong>{v.promedio_general}</strong></span>
+                      <div style={{ color: '#475569', fontStyle: 'italic', marginTop: 2 }}>
+                        "{v.motivo_correccion}" — por {v.modificado_por_nombre || 'Docente'}
+                      </div>
+                    </div>
+                    <div style={{ color: '#94A3B8', fontSize: 10.5 }}>
+                      {v.fecha_version?.slice(0, 16).replace('T', ' ')}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Barra de Acciones */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, paddingTop: 6 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {boletin.estado === 'BORRADOR' && (
+                <button
+                  className="btn btn-primary btn-sm"
+                  onClick={() => handleAction('generar')}
+                  disabled={actionLoading}
+                  style={{ background: '#1E3A8A', fontWeight: 700 }}
+                >
+                  <CheckCheck size={13} /> Generar y Validar Boletín
+                </button>
+              )}
+              {boletin.estado === 'GENERADO' && (
+                <button
+                  className="btn btn-sm"
+                  onClick={() => handleAction('entregar')}
+                  disabled={actionLoading}
+                  style={{ background: '#059669', color: '#fff', fontWeight: 700 }}
+                >
+                  <Check size={13} /> Marcar como Entregado Oficialmente
+                </button>
+              )}
+              {boletin.estado === 'ENTREGADO' && !showCorreccionPrompt && (
+                <button
+                  className="btn btn-outline btn-sm"
+                  onClick={() => setShowCorreccionPrompt(true)}
+                  style={{ color: '#7E22CE', borderColor: '#C084FC', background: '#FAF5FF', fontWeight: 700 }}
+                >
+                  <Edit size={13} /> Emitir Boletín Corregido
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={() => window.open(`/api/v2/estudiantes/${student.id}/boletin-pdf/?trimestre=${trimestre}`, '_blank')}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, color: '#059669', borderColor: '#A7F3D0', background: '#ECFDF5' }}
+              >
+                <FileText size={13} /> Ver PDF Oficial
+              </button>
+              <button className="btn btn-secondary btn-sm" onClick={onClose}>Cerrar</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+// ============================================================
+// MODAL: HISTORIAL DE AUDITORÍA DE CALIFICACIONES
+// ============================================================
+function AuditHistoryModal({ student, materiaId, cursoId, onClose }) {
+  const [logs, setLogs] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [filterText, setFilterText] = useState('');
+
+  useEffect(() => {
+    setLoading(true);
+    teacherAPI.historialCalificaciones({
+      estudiante_id: student?.id,
+      materia_id: materiaId,
+      curso_id: cursoId
+    })
+      .then(res => setLogs(Array.isArray(res) ? res : []))
+      .catch(err => setError(err.message || 'Error al cargar historial de auditoría.'))
+      .finally(() => setLoading(false));
+  }, [student?.id, materiaId, cursoId]);
+
+  const filtered = logs.filter(l =>
+    !filterText ||
+    l.estudiante_nombre?.toLowerCase().includes(filterText.toLowerCase()) ||
+    l.materia_nombre?.toLowerCase().includes(filterText.toLowerCase()) ||
+    l.tarea_titulo?.toLowerCase().includes(filterText.toLowerCase()) ||
+    l.motivo?.toLowerCase().includes(filterText.toLowerCase())
+  );
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+        <p style={{ fontSize: 12.5, color: '#64748B', margin: 0 }}>
+          Registro estricto e inmutable de todas las calificaciones asignadas, corregidas o reevaluadas.
+        </p>
+        <div style={{ width: 220 }}>
+          <input
+            className="form-control"
+            placeholder="Filtrar auditoría..."
+            value={filterText}
+            onChange={e => setFilterText(e.target.value)}
+            style={{ height: 32, fontSize: 12 }}
+          />
+        </div>
+      </div>
+
+      {error && <Alert type="error" onClose={() => setError('')}>{error}</Alert>}
+
+      {loading ? (
+        <Loading text="Cargando bitácora de auditoría..." />
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          icon={History}
+          title="Sin registros de auditoría"
+          description="Aún no se han registrado modificaciones o calificaciones en este criterio."
+        />
+      ) : (
+        <div style={{ maxHeight: '55vh', overflowY: 'auto', border: '1px solid #E2E8F0', borderRadius: 8 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+            <thead>
+              <tr style={{ background: '#F8FAFC', color: '#475569', borderBottom: '2px solid #CBD5E1', textAlign: 'left', position: 'sticky', top: 0, zIndex: 2 }}>
+                <th style={{ padding: '8px 10px' }}>Fecha y Hora</th>
+                <th style={{ padding: '8px 10px' }}>Estudiante</th>
+                <th style={{ padding: '8px 10px' }}>Materia / Actividad</th>
+                <th style={{ padding: '8px 10px', textAlign: 'center' }}>Cambio de Nota</th>
+                <th style={{ padding: '8px 10px' }}>Motivo</th>
+                <th style={{ padding: '8px 10px' }}>Responsable</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map(l => (
+                <tr key={l.id} style={{ borderBottom: '1px solid #F1F5F9' }}>
+                  <td style={{ padding: '8px 10px', color: '#64748B', whiteSpace: 'nowrap', fontSize: 11 }}>
+                    {l.fecha_modificacion?.slice(0, 16).replace('T', ' ')}
+                  </td>
+                  <td style={{ padding: '8px 10px', fontWeight: 700, color: '#0F172A' }}>
+                    {l.estudiante_nombre}
+                  </td>
+                  <td style={{ padding: '8px 10px' }}>
+                    <div style={{ fontWeight: 600, color: '#1E40AF' }}>{l.materia_nombre}</div>
+                    <div style={{ fontSize: 11, color: '#64748B' }}>{l.tarea_titulo || 'Actividad general'}</div>
+                  </td>
+                  <td style={{ padding: '8px 10px', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                    {l.nota_anterior !== null && l.nota_anterior !== undefined ? (
+                      <span style={{ textDecoration: 'line-through', color: '#94A3B8', marginRight: 6, fontSize: 11.5 }}>
+                        {l.nota_anterior}
+                      </span>
+                    ) : (
+                      <span style={{ color: '#94A3B8', marginRight: 6, fontSize: 11 }}>[Nueva]</span>
+                    )}
+                    <span style={{ fontWeight: 800, color: '#059669', fontSize: 13 }}>
+                      ➔ {l.nota_nueva}
+                    </span>
+                  </td>
+                  <td style={{ padding: '8px 10px', fontStyle: 'italic', color: '#334155' }}>
+                    "{l.motivo}"
+                  </td>
+                  <td style={{ padding: '8px 10px', color: '#475569', fontSize: 11.5, whiteSpace: 'nowrap' }}>
+                    {l.usuario_nombre || l.docente_nombre}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div style={{ display: 'flex', justifyContent: 'flex-end', borderTop: '1px solid #E2E8F0', paddingTop: 10 }}>
+        <button className="btn btn-secondary" onClick={onClose}>Cerrar</button>
       </div>
     </div>
   );

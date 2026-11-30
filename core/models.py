@@ -366,6 +366,19 @@ class Entrega(models.Model):
 
     def __str__(self):
         return f"Entrega v{self.version} de {self.estudiante.usuario.nombre_completo} - {self.tarea.titulo}"
+    
+    def reabrir_para_correccion(self, docente):
+        """Permite al docente volver a abrir una entrega ya calificada.
+        Cambia el estado a 'EN_REVISION' y registra la acción en el historial.
+        """
+        from .calculo_academico import verificar_permiso_docente
+        if not verificar_permiso_docente(docente, self.tarea.espacio):
+            raise PermissionError('Docente no tiene permiso para reabrir esta entrega')
+        if self.estado not in ['CALIFICADO', 'RETROALIMENTADA']:
+            raise ValueError('Solo se pueden reabrir entregas ya calificadas')
+        self.estado = 'EN_REVISION'
+        self.save(update_fields=['estado'])
+        return self
 
     def save(self, *args, **kwargs):
         if self.fecha_entrega > self.tarea.fecha_limite and self.estado in ['ENTREGADO', 'EN_PROCESO']:
@@ -408,6 +421,7 @@ class Calificacion(models.Model):
         return f"{self.nota}/100"
 
     def save(self, *args, **kwargs):
+        from .services import actualizar_calificacion_cascada
         nota_anterior = None
         if self.pk:
             try:
@@ -431,22 +445,102 @@ class Calificacion(models.Model):
             mensaje=f"Tu tarea '{self.entrega.tarea.titulo}' fue calificada con {self.nota}/100.",
             espacio_id=self.entrega.tarea.espacio.id, tarea_id=self.entrega.tarea.id
         )
+        # Trigger cascade updates for averages, boletines, etc.
+        actualizar_calificacion_cascada(self.pk)
 
 
 class HistorialCalificacion(models.Model):
     calificacion = models.ForeignKey(Calificacion, on_delete=models.CASCADE, related_name='historial')
+    estudiante = models.ForeignKey(Estudiante, on_delete=models.CASCADE, null=True, blank=True, related_name='historial_calificaciones')
+    docente = models.ForeignKey(Docente, on_delete=models.CASCADE, related_name='historial_calificaciones')
+    materia = models.ForeignKey(Materia, on_delete=models.SET_NULL, null=True, blank=True, related_name='historial_calificaciones')
+    tarea = models.ForeignKey(Tarea, on_delete=models.CASCADE, null=True, blank=True, related_name='historial_calificaciones')
+    trimestre = models.CharField(max_length=20, default='1', blank=True)
     nota_anterior = models.FloatField()
     nota_nueva = models.FloatField()
-    docente = models.ForeignKey(Docente, on_delete=models.CASCADE, related_name='historial_calificaciones')
     fecha_cambio = models.DateTimeField(auto_now_add=True)
-    motivo = models.TextField(blank=True)
+    motivo = models.TextField(blank=True, default='Actualización de calificación')
+    usuario = models.ForeignKey(Usuario, on_delete=models.SET_NULL, null=True, blank=True, related_name='modificaciones_calificaciones')
 
     class Meta:
         db_table = 'historial_calificaciones'
         ordering = ['-fecha_cambio']
 
     def __str__(self):
-        return f"Cambio {self.nota_anterior}->{self.nota_nueva}"
+        t_tit = self.tarea.titulo if self.tarea else (self.calificacion.entrega.tarea.titulo if self.calificacion else '')
+        return f"Cambio {self.nota_anterior}->{self.nota_nueva} ({t_tit})"
+
+    def save(self, *args, **kwargs):
+        if not self.estudiante and self.calificacion and hasattr(self.calificacion, 'entrega'):
+            self.estudiante = self.calificacion.entrega.estudiante
+        if not self.tarea and self.calificacion and hasattr(self.calificacion, 'entrega'):
+            self.tarea = self.calificacion.entrega.tarea
+        if not self.materia and self.tarea and self.tarea.espacio:
+            self.materia = self.tarea.espacio.materia
+        if not self.usuario and self.docente:
+            self.usuario = self.docente.usuario
+        if not self.trimestre and self.tarea:
+            f = self.tarea.fecha_limite or self.tarea.fecha_publicacion
+            if f:
+                m = f.month
+                self.trimestre = '1' if 1 <= m <= 5 else ('2' if 6 <= m <= 8 else '3')
+        super().save(*args, **kwargs)
+
+
+class BoletinTrimestral(models.Model):
+    ESTADOS = (
+        ('BORRADOR', 'Borrador'),
+        ('GENERADO', 'Generado'),
+        ('ENTREGADO', 'Entregado'),
+        ('CORREGIDO', 'Corregido'),
+    )
+    TRIMESTRES = (
+        ('1', '1er Trimestre'),
+        ('2', '2do Trimestre'),
+        ('3', '3er Trimestre'),
+        ('ANUAL', 'Promedio Anual'),
+    )
+    estudiante = models.ForeignKey(Estudiante, on_delete=models.CASCADE, related_name='boletines')
+    curso = models.ForeignKey(Curso, on_delete=models.CASCADE, related_name='boletines')
+    colegio = models.ForeignKey(Colegio, on_delete=models.CASCADE, related_name='boletines')
+    docente_tutor = models.ForeignKey(Docente, on_delete=models.SET_NULL, null=True, blank=True, related_name='boletines_tutor')
+    trimestre = models.CharField(max_length=20, choices=TRIMESTRES, default='1')
+    gestion = models.CharField(max_length=20, default='2026')
+    estado = models.CharField(max_length=20, choices=ESTADOS, default='BORRADOR')
+    version = models.IntegerField(default=1)
+    promedio_general = models.FloatField(default=0.0)
+    datos_academicos = models.JSONField(default=dict, blank=True, help_text='Detalle estructurado de notas y promedios')
+    observaciones = models.TextField(blank=True)
+    fecha_generacion = models.DateTimeField(default=timezone.now)
+    fecha_entrega = models.DateTimeField(null=True, blank=True)
+    fecha_actualizacion = models.DateTimeField(auto_now=True)
+    generado_por = models.ForeignKey(Usuario, on_delete=models.SET_NULL, null=True, blank=True, related_name='boletines_generados')
+
+    class Meta:
+        db_table = 'boletines_trimestrales'
+        unique_together = ('estudiante', 'trimestre', 'gestion')
+        ordering = ['-fecha_actualizacion']
+
+    def __str__(self):
+        return f"Boletín T{self.trimestre} {self.gestion} - {self.estudiante.usuario.nombre_completo} [{self.estado}]"
+
+
+class BoletinVersion(models.Model):
+    boletin = models.ForeignKey(BoletinTrimestral, on_delete=models.CASCADE, related_name='versiones')
+    numero_version = models.IntegerField(default=1)
+    estado_en_version = models.CharField(max_length=20, default='ENTREGADO')
+    promedio_general = models.FloatField(default=0.0)
+    datos_academicos = models.JSONField(default=dict, blank=True)
+    motivo_correccion = models.TextField(blank=True)
+    modificado_por = models.ForeignKey(Usuario, on_delete=models.SET_NULL, null=True, blank=True, related_name='versiones_boletin')
+    fecha_version = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'boletines_versiones'
+        ordering = ['-numero_version']
+
+    def __str__(self):
+        return f"v{self.numero_version} de {self.boletin}"
 
 
 class Retroalimentacion(models.Model):
