@@ -10,6 +10,7 @@ import { StudentGradesView, StudentFeedbackView, StudentEspaciosView } from './p
 import TeacherDashboard from './pages/TeacherDashboard';
 import {
   TeacherTasksView,
+  TeacherEvaluacionesIAView,
   CreateTaskForm,
   TeacherSubmissionsView,
   TeacherGradebookView,
@@ -43,6 +44,7 @@ const PAGE_TITLES = {
   'espacio-detalle':        ['Espacio Académico',          'Tareas, recursos y seguimiento del espacio'],
   'tareas':                 ['Tareas',                     'Supervisión y publicación de actividades académicas'],
   'mis-tareas':             ['Tareas',                     'Supervisión y publicación de actividades académicas'],
+  'evaluaciones-ia':        ['Evaluaciones IA',            'Generación automática de evaluaciones por tema y avance curricular'],
   'crear-tarea':            ['Nueva Tarea',                'Publicación de actividades para cursos'],
   'entregas':               ['Entregas',                   'Revisión y calificación de trabajos recibidos'],
   'resultados':             ['Resultados y Notas',         'Libro oficial de notas y evaluaciones'],
@@ -147,6 +149,7 @@ export default function App() {
       switch (section) {
         case 'dashboard':
           return <StudentDashboard user={user} onNavigate={handleNavigate} />;
+        case 'evaluaciones-ia':
         case 'practicas':
         case 'simuladores':
         case 'practicas-ia':
@@ -210,6 +213,9 @@ export default function App() {
         case 'tareas':
         case 'mis-tareas':  // alias para compatibilidad con navegación interna
           return <TeacherTasksView onNavigate={handleNavigate} onOpenCreate={() => setShowTeacherCreate(true)} />;
+
+        case 'evaluaciones-ia':
+          return <TeacherEvaluacionesIAView onNavigate={handleNavigate} />;
 
         case 'entregas':
           return <TeacherSubmissionsView initialTaskId={extraData?.filterTaskId} onNavigate={handleNavigate} />;

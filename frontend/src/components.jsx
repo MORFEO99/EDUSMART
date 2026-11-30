@@ -71,12 +71,13 @@ export function Sidebar({ user, activeSection, onNavigate, onLogout, notifCount 
     {
       category: 'GESTIÓN ACADÉMICA',
       items: [
-        { id: 'tareas',      label: 'Tareas',                 icon: CheckSquare },
-        { id: 'entregas',    label: 'Entregas',               icon: Inbox },
-        { id: 'resultados',  label: 'Resultados y Notas',     icon: BarChart2 },
-        { id: 'seguimiento', label: 'Seguimiento Alumnos',    icon: UsersRound },
-        { id: 'reportes',    label: 'Reportes',               icon: FileText },
-        { id: 'lista-excel', label: 'Lista Estudiantes',      icon: FileSpreadsheet },
+        { id: 'tareas',          label: 'Tareas',                 icon: CheckSquare },
+        { id: 'evaluaciones-ia', label: 'Evaluaciones IA',        icon: Sparkles },
+        { id: 'entregas',        label: 'Entregas',               icon: Inbox },
+        { id: 'resultados',      label: 'Resultados y Notas',     icon: BarChart2 },
+        { id: 'seguimiento',     label: 'Seguimiento Alumnos',    icon: UsersRound },
+        { id: 'reportes',        label: 'Reportes',               icon: FileText },
+        { id: 'lista-excel',     label: 'Lista Estudiantes',      icon: FileSpreadsheet },
       ]
     },
   ];
@@ -93,7 +94,7 @@ export function Sidebar({ user, activeSection, onNavigate, onLogout, notifCount 
     {
       category: 'SEGUIMIENTO',
       items: [
-        { id: 'practicas',      label: 'Simuladores IA',            icon: Sparkles },
+        { id: 'evaluaciones-ia', label: 'Evaluaciones IA',          icon: Sparkles },
         { id: 'calificaciones', label: 'Boletín de Calificaciones', icon: FileText },
       ]
     },

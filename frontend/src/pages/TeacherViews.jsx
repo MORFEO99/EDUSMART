@@ -640,9 +640,6 @@ function AddTemaModal({ materiaId, onClose, onCreated }) {
 }
 
 export function TeacherTasksView({ onNavigate, onOpenCreate }) {
-  // Main Tab State: 'tareas' (por defecto) vs 'avance' (IA & Temas)
-  const [activeTab, setActiveTab] = useState('tareas');
-
   // Tasks Data state (Gestión de Tareas Docentes)
   const [tasks, setTasks] = useState([]);
   const [loadingTasks, setLoadingTasks] = useState(true);
@@ -654,6 +651,10 @@ export function TeacherTasksView({ onNavigate, onOpenCreate }) {
   const [filterCursoId, setFilterCursoId]     = useState('TODOS');
   const [filterMateriaId, setFilterMateriaId] = useState('TODOS');
 
+  // Estructura para TeamsHierarchyLeftRail
+  const [estructura, setEstructura] = useState([]);
+  const [loading, setLoading] = useState(true);
+
   const loadTasks = () => {
     setLoadingTasks(true);
     teacherAPI.tasks()
@@ -664,205 +665,11 @@ export function TeacherTasksView({ onNavigate, onOpenCreate }) {
 
   useEffect(() => {
     loadTasks();
-  }, []);
-
-  // 
-  // Data state
-  // 
-  const [estructura, setEstructura] = useState([]);  // [{colegio_id, colegio_nombre, cursos:[...]}]
-  const [temas, setTemas] = useState([]);
-  const [stats, setStats] = useState({ total: 0, completados: 0, en_progreso: 0, pendientes: 0, porcentaje_avance: 0 });
-  const [loading, setLoading] = useState(true);
-  const [loadingTemas, setLoadingTemas] = useState(false);
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [search, setSearch] = useState('');
-  const [filterEstado, setFilterEstado] = useState('TODOS');
-  const [toggling, setToggling] = useState(null);  // tema id being toggled
-  const [deleting, setDeleting] = useState(null);
-  const [generatingAi, setGeneratingAi] = useState(null); // tema id generating AI practice
-  const [aiSuccessMsg, setAiSuccessMsg] = useState(null);
-
-  // 
-  // Cascade selectors
-  // 
-  const [selectedColegioId, setSelectedColegioId] = useState(null);
-  const [selectedCursoId, setSelectedCursoId]     = useState(null);
-  const [selectedMateriaId, setSelectedMateriaId] = useState(null);
-
-  // 
-  // Load the materia structure (colegios + cursos + materias)
-  // 
-  const loadEstructura = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await topicTrackerAPI.materiasConTemas();
-      setEstructura(data || []);
-      // Auto-select first items
-      if (data && data.length > 0) {
-        const firstColegio = data[0];
-        setSelectedColegioId(firstColegio.colegio_id);
-        if (firstColegio.cursos && firstColegio.cursos.length > 0) {
-          const firstCurso = firstColegio.cursos[0];
-          setSelectedCursoId(firstCurso.curso_id);
-          if (firstCurso.materias && firstCurso.materias.length > 0) {
-            setSelectedMateriaId(firstCurso.materias[0].materia_id);
-          }
-        }
-      }
-    } catch (err) {
-      console.error('Error loading estructura:', err);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { loadEstructura(); }, [loadEstructura]);
-
-  // 
-  // Derived selectors
-  // 
-  const colegios = estructura;
-  const cursos = useMemo(() => {
-    const c = colegios.find(x => x.colegio_id === selectedColegioId);
-    return c ? c.cursos : [];
-  }, [colegios, selectedColegioId]);
-
-  const materias = useMemo(() => {
-    const c = cursos.find(x => x.curso_id === selectedCursoId);
-    return c ? c.materias : [];
-  }, [cursos, selectedCursoId]);
-
-  const selectedColegio = colegios.find(x => x.colegio_id === selectedColegioId);
-  const selectedCurso   = cursos.find(x => x.curso_id === selectedCursoId);
-  const selectedMateria = materias.find(x => x.materia_id === selectedMateriaId);
-
-  // 
-  // Load topics when materia changes
-  // 
-  useEffect(() => {
-    if (!selectedMateriaId) { setTemas([]); return; }
-    setLoadingTemas(true);
-    topicTrackerAPI.temas(selectedMateriaId)
-      .then(res => {
-        setTemas(res.temas || []);
-        setStats(res.stats || {});
-      })
+    topicTrackerAPI.materiasConTemas()
+      .then(data => setEstructura(data || []))
       .catch(console.error)
-      .finally(() => setLoadingTemas(false));
-  }, [selectedMateriaId]);
-
-  // 
-  // Handlers
-  // 
-  const handleToggleEstado = async (tema) => {
-    const nextState = NEXT_STATE[tema.estado];
-    setToggling(tema.id);
-    try {
-      const updated = await topicTrackerAPI.actualizarTema(selectedMateriaId, tema.id, { estado: nextState });
-      setTemas(prev => prev.map(t => t.id === tema.id ? {
-        ...t, ...updated,
-        tiene_practica: updated.tiene_simulador_examen !== undefined ? updated.tiene_simulador_examen : t.tiene_practica,
-        practica_id: updated.practica_id || t.practica_id
-      } : t));
-
-      if (updated.tiene_simulador_examen) {
-        setAiSuccessMsg(`✨ ¡Tema completado! Se ha generado automáticamente el simulador de examen con IA para los estudiantes.`);
-        setTimeout(() => setAiSuccessMsg(null), 5000);
-      }
-
-      // Recalc stats
-      setTemas(prev => {
-        const all = prev;
-        const total = all.length;
-        const completados = all.filter(t => t.estado === 'COMPLETADO').length;
-        const en_progreso = all.filter(t => t.estado === 'EN_PROGRESO').length;
-        const pendientes  = all.filter(t => t.estado === 'PENDIENTE').length;
-        setStats({ total, completados, en_progreso, pendientes, porcentaje_avance: total > 0 ? Math.round(completados / total * 100) : 0 });
-        return all;
-      });
-    } catch (err) {
-      console.error('Error toggling tema:', err);
-    } finally {
-      setToggling(null);
-    }
-  };
-
-  const handleGenerarPractica = async (tema) => {
-    setGeneratingAi(tema.id);
-    try {
-      const res = await aiPracticeAPI.generarPracticaTema(tema.id, { cantidad: 5, dificultad: 'INTERMEDIO' });
-      setTemas(prev => prev.map(t => t.id === tema.id ? { ...t, tiene_practica: true, practica_id: res.practica_id } : t));
-      setAiSuccessMsg(`✨ ¡Simulador con IA generado con éxito para "${tema.titulo}" (${res.total_preguntas} ejercicios)! Notificaciones enviadas.`);
-      setTimeout(() => setAiSuccessMsg(null), 5000);
-    } catch (err) {
-      alert('Error generando simulador con IA: ' + (err.message || 'Error del servidor'));
-    } finally {
-      setGeneratingAi(null);
-    }
-  };
-
-  const handleDelete = async (tema) => {
-    if (!window.confirm(`Eliminar el tema "${tema.titulo}"? Esta accion no se puede deshacer.`)) return;
-    setDeleting(tema.id);
-    try {
-      await topicTrackerAPI.eliminarTema(selectedMateriaId, tema.id);
-      setTemas(prev => {
-        const all = prev.filter(t => t.id !== tema.id);
-        const total = all.length;
-        const completados = all.filter(t => t.estado === 'COMPLETADO').length;
-        const en_progreso = all.filter(t => t.estado === 'EN_PROGRESO').length;
-        const pendientes  = all.filter(t => t.estado === 'PENDIENTE').length;
-        setStats({ total, completados, en_progreso, pendientes, porcentaje_avance: total > 0 ? Math.round(completados / total * 100) : 0 });
-        return all;
-      });
-    } catch (err) { console.error(err); }
-    finally { setDeleting(null); }
-  };
-
-  const handleTemaCreated = (newTema) => {
-    setTemas(prev => {
-      const all = [...prev, newTema];
-      const total = all.length;
-      const completados = all.filter(t => t.estado === 'COMPLETADO').length;
-      const en_progreso = all.filter(t => t.estado === 'EN_PROGRESO').length;
-      const pendientes  = all.filter(t => t.estado === 'PENDIENTE').length;
-      setStats({ total, completados, en_progreso, pendientes, porcentaje_avance: total > 0 ? Math.round(completados / total * 100) : 0 });
-      return all;
-    });
-    if (newTema?.tiene_practica) {
-      setAiSuccessMsg(`✨ ¡Contenido "${newTema.titulo}" publicado y evaluación con IA generada automáticamente para tus estudiantes!`);
-      setTimeout(() => setAiSuccessMsg(null), 6000);
-    }
-  };
-
-  // 
-  // Filtered topics
-  // 
-  const filteredTemas = temas.filter(t => {
-    if (filterEstado !== 'TODOS' && t.estado !== filterEstado) return false;
-    if (search && !t.titulo.toLowerCase().includes(search.toLowerCase()) &&
-        !(t.descripcion || '').toLowerCase().includes(search.toLowerCase()) &&
-        !(t.unidad || '').toLowerCase().includes(search.toLowerCase())) return false;
-    return true;
-  });
-
-  // 
-  // Cascade change handlers
-  // 
-  const onSelectColegio = (id) => {
-    setSelectedColegioId(id);
-    const c = colegios.find(x => x.colegio_id === id);
-    const firstCurso = c && c.cursos && c.cursos[0];
-    setSelectedCursoId(firstCurso ? firstCurso.curso_id : null);
-    const firstMateria = firstCurso && firstCurso.materias && firstCurso.materias[0];
-    setSelectedMateriaId(firstMateria ? firstMateria.materia_id : null);
-  };
-  const onSelectCurso = (id) => {
-    setSelectedCursoId(id);
-    const c = cursos.find(x => x.curso_id === id);
-    const firstMateria = c && c.materias && c.materias[0];
-    setSelectedMateriaId(firstMateria ? firstMateria.materia_id : null);
-  };
+      .finally(() => setLoading(false));
+  }, []);
 
   // Filtered tasks — including hierarchy filters
   const filteredTasks = tasks.filter(t => {
@@ -924,41 +731,6 @@ export function TeacherTasksView({ onNavigate, onOpenCreate }) {
         }}
       />
       <div className="page-container" style={{ flex: 1, minWidth: 320, display: 'flex', flexDirection: 'column', gap: 16 }}>
-
-      {/* Pestañas Principales: Gestión de Tareas vs Avance Curricular / IA */}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', borderBottom: '1px solid #E2E8F0', paddingBottom: 12 }}>
-        <button
-          onClick={() => setActiveTab('tareas')}
-          style={{
-            padding: '9px 18px', borderRadius: 8, border: 'none', cursor: 'pointer',
-            fontWeight: 700, fontSize: 13.5, display: 'inline-flex', alignItems: 'center', gap: 7,
-            background: activeTab === 'tareas' ? '#1E3A8A' : '#F1F5F9',
-            color: activeTab === 'tareas' ? '#FFFFFF' : '#475569',
-            boxShadow: activeTab === 'tareas' ? '0 2px 6px rgba(30,58,138,0.2)' : 'none',
-            transition: 'all 0.15s'
-          }}
-        >
-          <CheckSquare size={16} /> Tareas Asignadas ({tasks.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('avance')}
-          style={{
-            padding: '9px 18px', borderRadius: 8, border: 'none', cursor: 'pointer',
-            fontWeight: 700, fontSize: 13.5, display: 'inline-flex', alignItems: 'center', gap: 7,
-            background: activeTab === 'avance' ? '#4338CA' : '#F1F5F9',
-            color: activeTab === 'avance' ? '#FFFFFF' : '#475569',
-            boxShadow: activeTab === 'avance' ? '0 2px 6px rgba(67,56,202,0.2)' : 'none',
-            transition: 'all 0.15s'
-          }}
-        >
-          <Sparkles size={16} /> Avance Curricular y Simuladores IA
-        </button>
-      </div>
-
-      {/* ══════════════════════════════════════════════════════════════════
-          PESTAÑA 1: GESTIÓN DE TAREAS DOCENTES
-          ══════════════════════════════════════════════════════════════════ */}
-      {activeTab === 'tareas' && (
         <div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 12 }}>
             <div>
@@ -1166,13 +938,184 @@ export function TeacherTasksView({ onNavigate, onOpenCreate }) {
             </div>
           )}
         </div>
-      )}
+      </div>
+    </div>
+  );
+}
 
-      {/* ══════════════════════════════════════════════════════════════════
-          PESTAÑA 2: AVANCE CURRICULAR Y SIMULADORES IA
-          ══════════════════════════════════════════════════════════════════ */}
-      {activeTab === 'avance' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+export function TeacherEvaluacionesIAView({ onNavigate }) {
+  const [estructura, setEstructura] = useState([]);
+  const [temas, setTemas] = useState([]);
+  const [stats, setStats] = useState({ total: 0, completados: 0, en_progreso: 0, pendientes: 0, porcentaje_avance: 0 });
+  const [loading, setLoading] = useState(true);
+  const [loadingTemas, setLoadingTemas] = useState(false);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [search, setSearch] = useState('');
+  const [filterEstado, setFilterEstado] = useState('TODOS');
+  const [toggling, setToggling] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+  const [generatingAi, setGeneratingAi] = useState(null);
+  const [aiSuccessMsg, setAiSuccessMsg] = useState(null);
+
+  const [selectedColegioId, setSelectedColegioId] = useState(null);
+  const [selectedCursoId, setSelectedCursoId]     = useState(null);
+  const [selectedMateriaId, setSelectedMateriaId] = useState(null);
+
+  const loadEstructura = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await topicTrackerAPI.materiasConTemas();
+      setEstructura(data || []);
+      if (data && data.length > 0) {
+        const firstColegio = data[0];
+        setSelectedColegioId(firstColegio.colegio_id);
+        if (firstColegio.cursos && firstColegio.cursos.length > 0) {
+          const firstCurso = firstColegio.cursos[0];
+          setSelectedCursoId(firstCurso.curso_id);
+          if (firstCurso.materias && firstCurso.materias.length > 0) {
+            setSelectedMateriaId(firstCurso.materias[0].materia_id);
+          }
+        }
+      }
+    } catch (err) {
+      console.error('Error loading estructura:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { loadEstructura(); }, [loadEstructura]);
+
+  const colegios = estructura;
+  const cursos = useMemo(() => {
+    const c = colegios.find(x => x.colegio_id === selectedColegioId);
+    return c ? c.cursos : [];
+  }, [colegios, selectedColegioId]);
+
+  const materias = useMemo(() => {
+    const c = cursos.find(x => x.curso_id === selectedCursoId);
+    return c ? c.materias : [];
+  }, [cursos, selectedCursoId]);
+
+  const selectedColegio = colegios.find(x => x.colegio_id === selectedColegioId);
+  const selectedCurso   = cursos.find(x => x.curso_id === selectedCursoId);
+  const selectedMateria = materias.find(x => x.materia_id === selectedMateriaId);
+
+  useEffect(() => {
+    if (!selectedMateriaId) { setTemas([]); return; }
+    setLoadingTemas(true);
+    topicTrackerAPI.temas(selectedMateriaId)
+      .then(res => {
+        setTemas(res.temas || []);
+        setStats(res.stats || {});
+      })
+      .catch(console.error)
+      .finally(() => setLoadingTemas(false));
+  }, [selectedMateriaId]);
+
+  const handleToggleEstado = async (tema) => {
+    const nextState = NEXT_STATE[tema.estado];
+    setToggling(tema.id);
+    try {
+      const updated = await topicTrackerAPI.actualizarTema(selectedMateriaId, tema.id, { estado: nextState });
+      setTemas(prev => prev.map(t => t.id === tema.id ? {
+        ...t, ...updated,
+        tiene_practica: updated.tiene_simulador_examen !== undefined ? updated.tiene_simulador_examen : t.tiene_practica,
+        practica_id: updated.practica_id || t.practica_id
+      } : t));
+
+      if (updated.tiene_simulador_examen) {
+        setAiSuccessMsg(`✨ ¡Tema completado! Se ha generado automáticamente el simulador de examen con IA para los estudiantes.`);
+        setTimeout(() => setAiSuccessMsg(null), 5000);
+      }
+
+      setTemas(prev => {
+        const all = prev;
+        const total = all.length;
+        const completados = all.filter(t => t.estado === 'COMPLETADO').length;
+        const en_progreso = all.filter(t => t.estado === 'EN_PROGRESO').length;
+        const pendientes  = all.filter(t => t.estado === 'PENDIENTE').length;
+        setStats({ total, completados, en_progreso, pendientes, porcentaje_avance: total > 0 ? Math.round(completados / total * 100) : 0 });
+        return all;
+      });
+    } catch (err) {
+      console.error('Error toggling tema:', err);
+    } finally {
+      setToggling(null);
+    }
+  };
+
+  const handleGenerarPractica = async (tema) => {
+    setGeneratingAi(tema.id);
+    try {
+      const res = await aiPracticeAPI.generarPracticaTema(tema.id, { cantidad: 5, dificultad: 'INTERMEDIO' });
+      setTemas(prev => prev.map(t => t.id === tema.id ? { ...t, tiene_practica: true, practica_id: res.practica_id } : t));
+      setAiSuccessMsg(`✨ ¡Simulador con IA generado con éxito para "${tema.titulo}" (${res.total_preguntas} ejercicios)! Notificaciones enviadas.`);
+      setTimeout(() => setAiSuccessMsg(null), 5000);
+    } catch (err) {
+      alert('Error generando simulador con IA: ' + (err.message || 'Error del servidor'));
+    } finally {
+      setGeneratingAi(null);
+    }
+  };
+
+  const handleDelete = async (tema) => {
+    if (!window.confirm(`¿Eliminar el tema "${tema.titulo}"? Esta acción no se puede deshacer.`)) return;
+    setDeleting(tema.id);
+    try {
+      await topicTrackerAPI.eliminarTema(selectedMateriaId, tema.id);
+      setTemas(prev => {
+        const all = prev.filter(t => t.id !== tema.id);
+        const total = all.length;
+        const completados = all.filter(t => t.estado === 'COMPLETADO').length;
+        const en_progreso = all.filter(t => t.estado === 'EN_PROGRESO').length;
+        const pendientes  = all.filter(t => t.estado === 'PENDIENTE').length;
+        setStats({ total, completados, en_progreso, pendientes, porcentaje_avance: total > 0 ? Math.round(completados / total * 100) : 0 });
+        return all;
+      });
+    } catch (err) { console.error(err); }
+    finally { setDeleting(null); }
+  };
+
+  const handleTemaCreated = (newTema) => {
+    setTemas(prev => {
+      const all = [...prev, newTema];
+      const total = all.length;
+      const completados = all.filter(t => t.estado === 'COMPLETADO').length;
+      const en_progreso = all.filter(t => t.estado === 'EN_PROGRESO').length;
+      const pendientes  = all.filter(t => t.estado === 'PENDIENTE').length;
+      setStats({ total, completados, en_progreso, pendientes, porcentaje_avance: total > 0 ? Math.round(completados / total * 100) : 0 });
+      return all;
+    });
+    if (newTema?.tiene_practica) {
+      setAiSuccessMsg(`✨ ¡Contenido "${newTema.titulo}" publicado y evaluación con IA generada automáticamente para tus estudiantes!`);
+      setTimeout(() => setAiSuccessMsg(null), 6000);
+    }
+  };
+
+  const filteredTemas = temas.filter(t => {
+    if (filterEstado !== 'TODOS' && t.estado !== filterEstado) return false;
+    if (search && !t.titulo.toLowerCase().includes(search.toLowerCase()) &&
+        !(t.descripcion || '').toLowerCase().includes(search.toLowerCase()) &&
+        !(t.unidad || '').toLowerCase().includes(search.toLowerCase())) return false;
+    return true;
+  });
+
+  if (loading) return <Loading text="Cargando evaluaciones y avance curricular con IA..." />;
+
+  return (
+    <div style={{ display: 'flex', minHeight: 'calc(100vh - 64px)', background: '#F8FAFC', flexWrap: 'wrap' }}>
+      <TeamsHierarchyLeftRail
+        colegios={estructura}
+        selectedMateriaId={selectedMateriaId}
+        allowAll={false}
+        selectCombo={(colId, curId, matId) => {
+          setSelectedColegioId(colId);
+          setSelectedCursoId(curId);
+          setSelectedMateriaId(matId);
+        }}
+      />
+      <div className="page-container" style={{ flex: 1, minWidth: 320, display: 'flex', flexDirection: 'column', gap: 16 }}>
           {/*  HEADER  */}
           <div style={{
             background: '#FFFFFF', borderRadius: 12, border: '1px solid #E2E8F0',
@@ -1498,8 +1441,6 @@ export function TeacherTasksView({ onNavigate, onOpenCreate }) {
           onClose={() => setShowAddModal(false)}
           onCreated={handleTemaCreated}
         />
-      )}
-        </div>
       )}
       </div>
     </div>
