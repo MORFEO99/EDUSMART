@@ -31,7 +31,7 @@ from .models import (
     ProgresoAcademico, Notificacion, AvisoEspacio, RecursoEspacio,
     ExtensionFechaTarea, PlantillaTarea, TareaVisualizacion,
     IntentoPracticaEstudiante, EstudianteCurso, PracticaTema, TemaAvance,
-    HistorialCalificacion, BoletinTrimestral, BoletinVersion
+    HistorialCalificacion, BoletinTrimestral, BoletinVersion, Materia
 )
 from .serializers import (
     UsuarioSerializer, DocenteSerializer, EstudianteSerializer,
@@ -581,11 +581,44 @@ def api_espacio_detail(request, pk):
                 'fecha_union': m.fecha_union
             })
 
-    # Temas avanzados y recursos subidos por el docente
+    # Temas avanzados y cuestionarios IA disponibles para el espacio
     temas_avance = []
-    if espacio.materia:
-        temas_qs = TemaAvance.objects.filter(materia=espacio.materia).order_by('orden', 'id')
+    practicas_espacio = []
+    materia_ref = espacio.materia
+    if not materia_ref and espacio.curso_id:
+        materia_ref = (
+            Materia.objects.filter(curso=espacio.curso, docente=espacio.docente, activa=True).first()
+            or Materia.objects.filter(curso=espacio.curso, activa=True).first()
+        )
+
+    if materia_ref:
+        practicas_qs = PracticaTema.objects.filter(
+            materia=materia_ref,
+            activo=True
+        ).select_related('tema').order_by('-fecha_creacion')
+        practica_por_tema = {}
+        for pr in practicas_qs:
+            preguntas_pr = pr.preguntas if isinstance(pr.preguntas, list) else []
+            if not preguntas_pr:
+                continue
+            if pr.tema_id not in practica_por_tema:
+                practica_por_tema[pr.tema_id] = pr
+            practicas_espacio.append({
+                'id': pr.id,
+                'tema_id': pr.tema_id,
+                'titulo': pr.titulo,
+                'descripcion': pr.descripcion,
+                'tema_titulo': pr.tema.titulo,
+                'total_preguntas': len(preguntas_pr),
+                'dificultad': pr.dificultad,
+                'tiempo_limite_minutos': pr.tiempo_limite_minutos,
+                'motor_ia': pr.motor_ia,
+            })
+
+        temas_qs = TemaAvance.objects.filter(materia=materia_ref).order_by('orden', 'id')
         for t in temas_qs:
+            pr = practica_por_tema.get(t.id)
+            preguntas_pr = pr.preguntas if (pr and isinstance(pr.preguntas, list)) else []
             temas_avance.append({
                 'id': t.id,
                 'titulo': t.titulo,
@@ -593,6 +626,11 @@ def api_espacio_detail(request, pk):
                 'orden': t.orden,
                 'estado': t.estado,
                 'descripcion': t.descripcion,
+                'tiene_documento': bool((getattr(t, 'observaciones', '') or '').strip()),
+                'tiene_practica': bool(pr and preguntas_pr),
+                'practica_id': pr.id if (pr and preguntas_pr) else None,
+                'practica_titulo': pr.titulo if (pr and preguntas_pr) else None,
+                'practica_total_preguntas': len(preguntas_pr),
                 'fecha_inicio': t.fecha_inicio.strftime('%d/%m/%Y') if t.fecha_inicio else None,
                 'fecha_fin': t.fecha_fin.strftime('%d/%m/%Y') if t.fecha_fin else None,
             })
@@ -606,6 +644,7 @@ def api_espacio_detail(request, pk):
         'actividad': actividades[:10],
         'miembros': miembros,
         'temas_avance': temas_avance,
+        'practicas_espacio': practicas_espacio,
         'recursos': recursos_data,
     })
 
@@ -2081,33 +2120,65 @@ def api_espacio_recursos(request, espacio_id):
         es_terminado = str(terminado_raw).lower() not in ('false', '0', 'no')
         estado_tema = 'COMPLETADO' if es_terminado else (data.get('estado') or 'EN_PROGRESO')
 
-        if espacio.materia:
-            from .api_v2 import _auto_generar_evaluacion_ia
-            desc_completa = f"{descripcion}\n\n{texto_documento}".strip() if texto_documento else (descripcion or f"Contenido de estudio: {titulo}")
+        materia_dest = espacio.materia
+        if not materia_dest and espacio.curso_id:
+            materia_dest = (
+                Materia.objects.filter(curso=espacio.curso, docente=user.perfil_docente, activa=True).first()
+                or Materia.objects.filter(curso=espacio.curso, activa=True).first()
+            )
+            if materia_dest and not espacio.materia_id:
+                espacio.materia = materia_dest
+                espacio.save(update_fields=['materia'])
+
+        total_estudiantes = espacio.miembros.count()
+        if materia_dest:
+            from .api_v2 import _auto_generar_evaluacion_ia, _contar_estudiantes_materia
+            desc_corta = descripcion or f"Contenido de estudio: {titulo}"
+            desc_completa = f"{desc_corta}\n\n{texto_documento}".strip() if texto_documento else desc_corta
             tema_auto, created = TemaAvance.objects.get_or_create(
-                materia=espacio.materia,
+                materia=materia_dest,
                 docente=user.perfil_docente,
                 titulo=titulo,
                 defaults={
-                    'descripcion': desc_completa[:500],
+                    'descripcion': desc_corta[:500],
+                    'observaciones': (texto_documento or '')[:8000],
                     'unidad': 'Contenido Subido',
                     'estado': estado_tema
                 }
             )
-            if not created and estado_tema == 'COMPLETADO' and tema_auto.estado != 'COMPLETADO':
-                tema_auto.estado = 'COMPLETADO'
-                tema_auto.save(update_fields=['estado'])
+            campos_actualizar = []
+            if not created:
+                if estado_tema == 'COMPLETADO' and tema_auto.estado != 'COMPLETADO':
+                    tema_auto.estado = 'COMPLETADO'
+                    campos_actualizar.append('estado')
+                if descripcion and descripcion != tema_auto.descripcion:
+                    tema_auto.descripcion = desc_corta[:500]
+                    campos_actualizar.append('descripcion')
+                if texto_documento:
+                    tema_auto.observaciones = texto_documento[:8000]
+                    campos_actualizar.append('observaciones')
+                if campos_actualizar:
+                    tema_auto.save(update_fields=campos_actualizar)
 
-            if estado_tema == 'COMPLETADO':
-                desc_prev = tema_auto.descripcion
-                tema_auto.descripcion = desc_completa
-                practica_generada = _auto_generar_evaluacion_ia(tema_auto, user.perfil_docente, espacio=espacio)
-                tema_auto.descripcion = desc_prev
+            if es_terminado:
+                practica_generada = _auto_generar_evaluacion_ia(
+                    tema_auto,
+                    user.perfil_docente,
+                    espacio=espacio,
+                    force_regenerate=bool(texto_documento),
+                    contenido_extra=desc_completa
+                )
+            total_estudiantes = _contar_estudiantes_materia(materia_dest)
 
         res_data = RecursoEspacioSerializer(recurso).data
         res_data['practica_generada'] = bool(practica_generada)
         res_data['practica_id'] = practica_generada.id if practica_generada else None
         res_data['practica_titulo'] = practica_generada.titulo if practica_generada else None
+        res_data['practica_total_preguntas'] = len(practica_generada.preguntas) if practica_generada else 0
+        res_data['documento_extraido'] = bool(texto_documento)
+        res_data['documento_chars'] = len(texto_documento)
+        res_data['archivo_sin_texto'] = bool(archivo and not texto_documento)
+        res_data['total_estudiantes'] = total_estudiantes
         return Response(res_data, status=status.HTTP_201_CREATED)
 
 

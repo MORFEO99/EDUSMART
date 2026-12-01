@@ -658,5 +658,244 @@ class PlanillaExcelDocenteTestCase(TestCase):
         self.assertEqual(bol3_after['promedio_general'], 92.0)
 
 
+class AIDocumentQuizGenerationTestCase(TestCase):
+    """Pruebas E2E de subida de documentos (Docx/Txt), generación IA y visibilidad en estudiante."""
+
+    def setUp(self):
+        self.client = Client()
+        self.colegio = Colegio.objects.create(nombre='Colegio Test IA', ciudad='La Paz')
+        self.curso = Curso.objects.create(
+            colegio=self.colegio, nombre='6to "A"', grado='6to Secundaria', paralelo='A'
+        )
+
+        self.user_doc = Usuario.objects.create_user(
+            username='doc_ia_test',
+            email='doc_ia@test.edu',
+            password='Password123!',
+            first_name='Prof.',
+            last_name='Biología',
+            rol='DOCENTE',
+        )
+        self.docente = Docente.objects.create(usuario=self.user_doc)
+        DocenteColegio.objects.create(docente=self.docente, colegio=self.colegio)
+
+        self.materia = Materia.objects.create(
+            nombre='Biología',
+            curso=self.curso,
+            docente=self.docente,
+            activa=True,
+        )
+
+        self.user_est = Usuario.objects.create_user(
+            username='est_ia_test',
+            email='est_ia@test.edu',
+            password='Password123!',
+            first_name='Estudiante',
+            last_name='Prueba',
+            rol='ESTUDIANTE',
+        )
+        self.est = Estudiante.objects.create(usuario=self.user_est)
+        EstudianteCurso.objects.create(estudiante=self.est, curso=self.curso, codigo_ru='RU-IA-001', estado='ACTIVO')
+
+        self.espacio = Espacio.objects.create(
+            nombre='Aula Biología 6to A',
+            codigo='BIO-IA-6A',
+            docente=self.docente,
+            curso=self.curso,
+            materia=self.materia,
+        )
+
+    def _build_sample_docx_bytes(self):
+        from docx import Document
+        doc = Document()
+        doc.add_heading('La Fotosíntesis y Metabolismo Vegetal', level=1)
+        doc.add_paragraph(
+            'Clorofila: es el pigmento verde presente en los cloroplastos encargado de absorber '
+            'la energía lumínica del sol durante la fase luminosa de la fotosíntesis.'
+        )
+        doc.add_paragraph(
+            'Estomas: son poros microscópicos ubicados en el envés de las hojas que regulan el '
+            'intercambio gaseoso de dióxido de carbono y oxígeno con la atmósfera.'
+        )
+        doc.add_paragraph(
+            'Fase luminosa: ocurre en las membranas de los tilacoides donde se produce ATP y NADPH '
+            'a partir de la fotólisis del agua liberando oxígeno molecular.'
+        )
+        doc.add_paragraph(
+            'Ciclo de Calvin: se desarrolla en el estroma del cloroplasto y permite fijar el dióxido '
+            'de carbono para sintetizar glucosa sin requerir luz solar directa.'
+        )
+        doc.add_paragraph(
+            'Glucosa: es el carbohidrato principal producido al finalizar la fotosíntesis para alimentar '
+            'las células vegetales y formar almidón de reserva.'
+        )
+        buf = io.BytesIO()
+        doc.save(buf)
+        buf.seek(0)
+        return buf.getvalue()
+
+    def test_teacher_uploads_docx_generates_quiz_visible_and_playable_for_student(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from core.models import PracticaTema, Notificacion
+
+        self.client.force_login(self.user_doc)
+        docx_file = SimpleUploadedFile(
+            'tema_fotosintesis.docx',
+            self._build_sample_docx_bytes(),
+            content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        )
+
+        # Subir Word marcándolo EN_PROGRESO + auto_generar_ia='true'
+        res = self.client.post(
+            f'/api/v2/materias/{self.materia.id}/temas/',
+            {
+                'titulo': 'La Fotosíntesis',
+                'unidad': 'Unidad 1',
+                'descripcion': 'Guía de clase adjunta.',
+                'estado': 'EN_PROGRESO',
+                'auto_generar_ia': 'true',
+                'archivo': docx_file,
+            },
+        )
+        self.assertEqual(res.status_code, 201)
+        body = res.json()
+        self.assertTrue(body['tiene_practica'])
+        self.assertTrue(body['tiene_documento'])
+        self.assertFalse(body['archivo_sin_texto'])
+        self.assertGreaterEqual(body['practica_total_preguntas'], 5)
+        self.assertEqual(body['total_estudiantes'], 1)
+        practica_id = body['practica_id']
+
+        # Verificar que las preguntas contienen contenido real del documento subido
+        practica = PracticaTema.objects.get(id=practica_id)
+        texto_preguntas = ' '.join(
+            (q.get('pregunta', '') + ' ' + ' '.join(q.get('opciones', [])))
+            for q in practica.preguntas
+        ).lower()
+        self.assertTrue(
+            any(k in texto_preguntas for k in ('clorofila', 'estomas', 'calvin', 'tilacoides', 'glucosa')),
+            f"Las preguntas deben basarse en el documento subido; recibido: {texto_preguntas[:300]}",
+        )
+
+        # Notificación generada para el estudiante
+        self.assertTrue(
+            Notificacion.objects.filter(usuario=self.user_est, mensaje__icontains='La Fotosíntesis').exists()
+        )
+
+        # Vista previa docente incluye respuesta_correcta y explicacion
+        res_teacher_prev = self.client.get(f'/api/v2/practicas/{practica_id}/')
+        self.assertEqual(res_teacher_prev.status_code, 200)
+        first_q_doc = res_teacher_prev.json()['preguntas'][0]
+        self.assertIn('respuesta_correcta', first_q_doc)
+        self.assertIn('explicacion', first_q_doc)
+
+        # Rol estudiante: ve el cuestionario en Evaluaciones IA y en Mis Espacios
+        self.client.force_login(self.user_est)
+        res_est_list = self.client.get('/api/v2/estudiante/practicas/')
+        self.assertEqual(res_est_list.status_code, 200)
+        est_ids = [p['id'] for p in res_est_list.json()['practicas']]
+        self.assertIn(practica_id, est_ids)
+
+        res_esp = self.client.get(f'/api/espacios/{self.espacio.id}/')
+        self.assertEqual(res_esp.status_code, 200)
+        esp_json = res_esp.json()
+        self.assertEqual(len(esp_json['practicas_espacio']), 1)
+        self.assertTrue(esp_json['temas_avance'][0]['tiene_practica'])
+        self.assertEqual(esp_json['temas_avance'][0]['practica_id'], practica_id)
+
+        # Estudiante obtiene detalle sin respuesta_correcta y envía respuestas
+        res_est_det = self.client.get(f'/api/v2/practicas/{practica_id}/')
+        self.assertEqual(res_est_det.status_code, 200)
+        first_q_est = res_est_det.json()['preguntas'][0]
+        self.assertNotIn('respuesta_correcta', first_q_est)
+
+        respuestas = {str(q['id']): q['respuesta_correcta'] for q in practica.preguntas}
+        res_sub = self.client.post(
+            f'/api/v2/practicas/{practica_id}/enviar/',
+            {'respuestas': respuestas, 'tiempo_empleado_segundos': 35},
+            content_type='application/json',
+        )
+        self.assertEqual(res_sub.status_code, 200)
+        self.assertEqual(res_sub.json()['puntaje'], 100.0)
+        self.assertTrue(res_sub.json()['aprobado'])
+
+    def test_upload_recurso_with_txt_and_miembro_espacio_without_estudiantecurso(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        # Nuevo espacio sin materia enlazada directa y estudiante unido solo vía MiembroEspacio
+        user_est2 = Usuario.objects.create_user(
+            username='est_esp_ia',
+            email='est_esp@test.edu',
+            password='Password123!',
+            first_name='Estudiante',
+            last_name='Aula',
+            rol='ESTUDIANTE',
+        )
+        est2 = Estudiante.objects.create(usuario=user_est2)
+        esp2 = Espacio.objects.create(
+            nombre='Aula Biología Sin Materia Link',
+            codigo='BIO-SL-2',
+            docente=self.docente,
+            curso=self.curso,
+            materia=None,
+        )
+        MiembroEspacio.objects.create(espacio=esp2, estudiante=est2)
+
+        contenido_txt = (
+            "Termodinámica básica.\n\n"
+            "Entalpía: es la magnitud termodinámica que expresa el calor intercambiado a presión constante.\n"
+            "Entropía: mide el grado de desorden molecular o dispersión energética de un sistema.\n"
+            "Primera ley de la termodinámica establece que la energía total del universo se conserva en todo proceso.\n"
+            "Segunda ley de la termodinámica indica que los procesos espontáneos incrementan la entropía total.\n"
+            "Sistema adiabático: es aquel sistema termodinámico que no intercambia calor con su entorno.\n"
+        ).encode('utf-8')
+
+        self.client.force_login(self.user_doc)
+        res = self.client.post(
+            f'/api/espacios/{esp2.id}/recursos/',
+            {
+                'titulo': 'Termodinámica Leyes',
+                'descripcion': 'Resumen de clase',
+                'terminado': 'true',
+                'archivo': SimpleUploadedFile('termo.txt', contenido_txt, content_type='text/plain'),
+            },
+        )
+        self.assertEqual(res.status_code, 201)
+        data = res.json()
+        self.assertTrue(data['practica_generada'])
+        self.assertTrue(data['documento_extraido'])
+        self.assertGreater(data['documento_chars'], 100)
+        self.assertGreaterEqual(data['practica_total_preguntas'], 5)
+        practica_id = data['practica_id']
+
+        # Subir nuevo documento directamente al endpoint de regenerar práctica
+        tema_id = self.materia.temas.get(titulo='Termodinámica Leyes').id
+        nuevo_txt = (
+            "Ecuación de gases ideales: relaciona presión, volumen, moles y temperatura absoluta.\n"
+            "Presión atmosférica: fuerza ejercida por el peso del aire sobre la superficie terrestre.\n"
+            "Temperatura absoluta: escala Kelvin utilizada en todos los cálculos termodinámicos científicos.\n"
+            "Proceso isotérmico: transformación física donde la temperatura del gas permanece constante.\n"
+            "Proceso isobárico: cambio de estado de un gas realizado manteniendo constante su presión externa.\n"
+        ).encode('utf-8')
+        res_regen = self.client.post(
+            f'/api/v2/temas/{tema_id}/generar-practica/',
+            {'archivo': SimpleUploadedFile('gases.txt', nuevo_txt, content_type='text/plain'), 'cantidad': '5'},
+        )
+        self.assertEqual(res_regen.status_code, 200)
+        self.assertEqual(res_regen.json()['practica_id'], practica_id)
+        self.assertTrue(res_regen.json()['documento_extraido'])
+
+        # Estudiante miembro de MiembroEspacio (sin EstudianteCurso) ve la práctica
+        self.client.force_login(user_est2)
+        res_est2 = self.client.get('/api/v2/estudiante/practicas/')
+        self.assertEqual(res_est2.status_code, 200)
+        self.assertIn(practica_id, [p['id'] for p in res_est2.json()['practicas']])
+
+        res_esp2 = self.client.get(f'/api/espacios/{esp2.id}/')
+        self.assertEqual(res_esp2.status_code, 200)
+        self.assertIn(practica_id, [p['id'] for p in res_esp2.json()['practicas_espacio']])
+
+
+
 
 

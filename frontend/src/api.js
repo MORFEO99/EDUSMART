@@ -256,9 +256,12 @@ export const topicTrackerAPI = {
       method: 'POST',
       body: data instanceof FormData ? data : JSON.stringify(data)
     }),
-  // Update topic (state toggle, edit fields)
+  // Update topic (state toggle, edit fields, optional file upload)
   actualizarTema: (materiaId, temaId, data) =>
-    apiFetch(`/api/v2/materias/${materiaId}/temas/${temaId}/`, { method: 'PATCH', body: JSON.stringify(data) }),
+    apiFetch(`/api/v2/materias/${materiaId}/temas/${temaId}/`, {
+      method: 'PATCH',
+      body: data instanceof FormData ? data : JSON.stringify(data),
+    }),
   // Delete topic
   eliminarTema: (materiaId, temaId) =>
     apiFetch(`/api/v2/materias/${materiaId}/temas/${temaId}/`, { method: 'DELETE' }),
@@ -268,9 +271,12 @@ export const topicTrackerAPI = {
 // SIMULADORES DE EXAMEN Y PRÁCTICAS CON IA POR AVANCE TEMÁTICO
 // ==============================================================================
 export const aiPracticeAPI = {
-  // Docente: Generar o regenerar simulador de examen para un tema
+  // Docente: Generar o regenerar simulador de examen para un tema (admite JSON o FormData con archivo)
   generarPracticaTema: (temaId, data = {}) =>
-    apiFetch(`/api/v2/temas/${temaId}/generar-practica/`, { method: 'POST', body: JSON.stringify(data) }),
+    apiFetch(`/api/v2/temas/${temaId}/generar-practica/`, {
+      method: 'POST',
+      body: data instanceof FormData ? data : JSON.stringify(data),
+    }),
 
   // Estudiante: Listar prácticas disponibles de sus materias avanzadas
   estudiantePracticas: () => apiFetch('/api/v2/estudiante/practicas/'),

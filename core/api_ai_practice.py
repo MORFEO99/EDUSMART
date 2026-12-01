@@ -12,7 +12,12 @@ from .models import (
     Notificacion, Espacio, MiembroEspacio, EstudianteCurso,
     Challenge, UserChallenge, CoinTransaction
 )
-from .ai_practice_service import generate_exam_practice, evaluate_student_answers
+from .ai_practice_service import (
+    generate_exam_practice,
+    evaluate_student_answers,
+    extract_text_from_uploaded_file,
+    _normalize_preguntas_payload,
+)
 
 
 # ==============================================================================
@@ -25,6 +30,7 @@ def api_generar_practica_tema(request, tema_id):
     POST /api/v2/temas/<tema_id>/generar-practica/
     El docente genera o regenera una batería de ejercicios didácticos con IA
     para preparar a los estudiantes hacia el examen de ese tema.
+    Admite un archivo opcional ('archivo': PDF, DOCX, TXT) para extraer el contenido.
     """
     try:
         docente = request.user.perfil_docente
@@ -34,12 +40,31 @@ def api_generar_practica_tema(request, tema_id):
     tema = get_object_or_404(TemaAvance, id=tema_id, docente=docente)
     materia = tema.materia
 
-    cantidad = int(request.data.get('cantidad', 5))
-    dificultad = request.data.get('dificultad', 'INTERMEDIO')
-    enfoque = request.data.get('enfoque', '')
+    try:
+        cantidad = max(3, min(15, int(request.data.get('cantidad', 5) or 5)))
+    except (TypeError, ValueError):
+        cantidad = 5
+    dificultad = request.data.get('dificultad', 'INTERMEDIO') or 'INTERMEDIO'
+    enfoque = (request.data.get('enfoque', '') or '').strip()
 
-    # Generar ejercicios usando el servicio de IA (Gemini / Motor Pedagógico)
-    descripcion_completa = f"{tema.descripcion}. {enfoque}".strip()
+    archivo = request.FILES.get('archivo')
+    texto_doc = ''
+    archivo_sin_texto = False
+    if archivo:
+        texto_doc = extract_text_from_uploaded_file(archivo)
+        if texto_doc:
+            tema.observaciones = texto_doc[:8000]
+            tema.save(update_fields=['observaciones'])
+        else:
+            archivo_sin_texto = True
+
+    # Combinar descripción del tema, enfoque y texto extraído del documento
+    partes_desc = [
+        (tema.descripcion or '').strip(),
+        enfoque,
+        (getattr(tema, 'observaciones', '') or '').strip(),
+    ]
+    descripcion_completa = "\n\n".join([p for p in partes_desc if p])
     ai_data = generate_exam_practice(
         materia_nombre=materia.nombre,
         tema_titulo=tema.titulo,
@@ -49,6 +74,15 @@ def api_generar_practica_tema(request, tema_id):
         dificultad=dificultad
     )
 
+    preguntas_gen = _normalize_preguntas_payload(
+        ai_data.get('preguntas', []) if isinstance(ai_data, dict) else []
+    )
+    if not preguntas_gen:
+        return Response(
+            {'error': 'No se pudieron generar preguntas válidas a partir del tema o documento subido.'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
     # Crear o actualizar la práctica asociada al tema
     practica, created = PracticaTema.objects.get_or_create(
         tema=tema,
@@ -57,7 +91,7 @@ def api_generar_practica_tema(request, tema_id):
             'docente': docente,
             'titulo': ai_data.get('titulo', f"Simulador de Examen: {tema.titulo}"),
             'descripcion': ai_data.get('descripcion', ''),
-            'preguntas': ai_data.get('preguntas', []),
+            'preguntas': preguntas_gen,
             'dificultad': dificultad,
             'tiempo_limite_minutos': ai_data.get('tiempo_limite_minutos', 15),
             'motor_ia': ai_data.get('motor_ia', 'EduSmart AI Engine'),
@@ -68,9 +102,11 @@ def api_generar_practica_tema(request, tema_id):
     )
 
     if not created:
+        practica.materia = materia
+        practica.docente = docente
         practica.titulo = ai_data.get('titulo', practica.titulo)
         practica.descripcion = ai_data.get('descripcion', practica.descripcion)
-        practica.preguntas = ai_data.get('preguntas', [])
+        practica.preguntas = preguntas_gen
         practica.dificultad = dificultad
         practica.tiempo_limite_minutos = ai_data.get('tiempo_limite_minutos', practica.tiempo_limite_minutos)
         practica.motor_ia = ai_data.get('motor_ia', practica.motor_ia)
@@ -78,32 +114,8 @@ def api_generar_practica_tema(request, tema_id):
         practica.save()
 
     # Notificar a los estudiantes del curso y materia sobre el nuevo simulador
-    estudiantes_ids = set()
-    # Estudiantes por Curso
-    if materia.curso:
-        estudiantes_ids.update(
-            EstudianteCurso.objects.filter(curso=materia.curso).values_list('estudiante_id', flat=True)
-        )
-    # Estudiantes por Espacio/Aula Virtual
-    espacios = Espacio.objects.filter(materia=materia)
-    if espacios.exists():
-        estudiantes_ids.update(
-            MiembroEspacio.objects.filter(espacio__in=espacios).values_list('estudiante_id', flat=True)
-        )
-
-    # Crear notificaciones para los estudiantes
-    for est_id in estudiantes_ids:
-        try:
-            est = Estudiante.objects.get(id=est_id)
-            Notificacion.objects.create(
-                usuario=est.usuario,
-                mensaje=f"✨ Simulador de Examen Disponible en {materia.nombre}: '{tema.titulo}'. Ingresa a Simuladores IA para practicar.",
-                tipo='AVISO_NUEVO',
-                leida=False,
-                espacio_id=espacios.first().id if espacios.exists() else None
-            )
-        except Exception:
-            pass
+    from .api_v2 import _notificar_estudiantes_evaluacion_ia
+    notificados_count = _notificar_estudiantes_evaluacion_ia(tema)
 
     return Response({
         'ok': True,
@@ -114,7 +126,10 @@ def api_generar_practica_tema(request, tema_id):
         'tiempo_limite_minutos': practica.tiempo_limite_minutos,
         'motor_ia': practica.motor_ia,
         'dificultad': practica.dificultad,
-        'notificados': len(estudiantes_ids),
+        'notificados': notificados_count,
+        'documento_extraido': bool(texto_doc or (getattr(tema, 'observaciones', '') or '').strip()),
+        'documento_chars': len(texto_doc) if texto_doc else len((getattr(tema, 'observaciones', '') or '').strip()),
+        'archivo_sin_texto': archivo_sin_texto,
         'mensaje': f'Simulador de examen con IA generado con éxito ({len(practica.preguntas)} ejercicios).'
     }, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
@@ -138,16 +153,26 @@ def api_estudiante_practicas_list(request):
 
     # Obtener IDs de materias donde el estudiante está inscrito
     materias_ids = set()
-    
-    # 1. Por inscripción oficial en Curso
-    cursos_ids = EstudianteCurso.objects.filter(estudiante=estudiante).values_list('curso_id', flat=True)
+
+    # 1. Por inscripción oficial en Curso (excluyendo retirados)
+    cursos_ids = list(
+        EstudianteCurso.objects.filter(estudiante=estudiante)
+        .exclude(estado='RETIRADO')
+        .values_list('curso_id', flat=True)
+    )
     if cursos_ids:
         materias_ids.update(Materia.objects.filter(curso_id__in=cursos_ids, activa=True).values_list('id', flat=True))
 
-    # 2. Por pertenencia a Espacios / Aulas virtuales
-    espacios_ids = MiembroEspacio.objects.filter(estudiante=estudiante).values_list('espacio_id', flat=True)
-    if espacios_ids:
-        materias_ids.update(Espacio.objects.filter(id__in=espacios_ids, materia__isnull=False).values_list('materia_id', flat=True))
+    # 2. Por pertenencia a Espacios / Aulas virtuales (materia directa o curso del espacio)
+    espacios_miembro = MiembroEspacio.objects.filter(estudiante=estudiante).select_related('espacio')
+    espacios_cursos_ids = set()
+    for m in espacios_miembro:
+        if m.espacio.materia_id:
+            materias_ids.add(m.espacio.materia_id)
+        if m.espacio.curso_id:
+            espacios_cursos_ids.add(m.espacio.curso_id)
+    if espacios_cursos_ids:
+        materias_ids.update(Materia.objects.filter(curso_id__in=espacios_cursos_ids, activa=True).values_list('id', flat=True))
 
     # Filtrar prácticas activas de esas materias
     practicas = PracticaTema.objects.filter(
@@ -176,6 +201,9 @@ def api_estudiante_practicas_list(request):
 
     resultado = []
     for p in practicas:
+        preguntas_list = p.preguntas if isinstance(p.preguntas, list) else []
+        if not preguntas_list:
+            continue
         stats = intentos_por_practica.get(p.id, {
             'total_intentos': 0,
             'mejor_puntaje': None,
@@ -194,7 +222,7 @@ def api_estudiante_practicas_list(request):
             'materia_nombre': p.materia.nombre,
             'docente_nombre': p.docente.usuario.nombre_completo,
             'dificultad': p.dificultad,
-            'total_preguntas': len(p.preguntas) if isinstance(p.preguntas, list) else 0,
+            'total_preguntas': len(preguntas_list),
             'tiempo_limite_minutos': p.tiempo_limite_minutos,
             'recompensa_xp': p.recompensa_xp,
             'recompensa_coins': p.recompensa_coins,
@@ -229,16 +257,26 @@ def api_practica_detail(request, practica_id):
         activo=True
     )
 
+    user = request.user
+    es_docente_dueno = (
+        getattr(user, 'rol', '') == 'DOCENTE'
+        and getattr(getattr(user, 'perfil_docente', None), 'id', None) == practica.docente_id
+    )
+
     preguntas_sanitizadas = []
     for p in (practica.preguntas or []):
-        preguntas_sanitizadas.append({
+        item = {
             'id': p.get('id'),
             'pregunta': p.get('pregunta'),
             'tipo': p.get('tipo', 'OPCION_MULTIPLE'),
             'opciones': p.get('opciones', []),
             'dificultad': p.get('dificultad', practica.dificultad),
             'puntos': p.get('puntos', 20),
-        })
+        }
+        if es_docente_dueno:
+            item['respuesta_correcta'] = p.get('respuesta_correcta')
+            item['explicacion'] = p.get('explicacion', '')
+        preguntas_sanitizadas.append(item)
 
     return Response({
         'id': practica.id,

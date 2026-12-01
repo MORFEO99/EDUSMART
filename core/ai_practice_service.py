@@ -1,6 +1,9 @@
 import os
 import json
 import re
+import hashlib
+import zipfile
+import xml.etree.ElementTree as ET
 import requests
 from django.conf import settings
 
@@ -11,7 +14,7 @@ def get_openai_api_key():
     return getattr(settings, 'OPENAI_API_KEY', '') or os.environ.get('OPENAI_API_KEY', '')
 
 
-def extract_text_from_uploaded_file(uploaded_file, max_chars=5000):
+def extract_text_from_uploaded_file(uploaded_file, max_chars=8000):
     """
     Extrae texto limpio de un archivo Word (.docx) o PDF (.pdf) o texto plano
     para alimentar el generador de cuestionarios con IA.
@@ -26,7 +29,7 @@ def extract_text_from_uploaded_file(uploaded_file, max_chars=5000):
         if name.endswith('.pdf'):
             from pypdf import PdfReader
             reader = PdfReader(uploaded_file)
-            for page in reader.pages[:15]:
+            for page in reader.pages[:20]:
                 txt = page.extract_text() or ''
                 if txt.strip():
                     extracted.append(txt.strip())
@@ -41,25 +44,70 @@ def extract_text_from_uploaded_file(uploaded_file, max_chars=5000):
                     row_txt = ' | '.join(c.text.strip() for c in row.cells if c.text.strip())
                     if row_txt:
                         extracted.append(row_txt)
-        elif name.endswith('.txt') or name.endswith('.md'):
+            # Respaldo XML si el documento tiene cuadros de texto o encabezados no leidos por paragraphs
+            if len('\n'.join(extracted).strip()) < 60:
+                if hasattr(uploaded_file, 'seek'):
+                    uploaded_file.seek(0)
+                with zipfile.ZipFile(uploaded_file) as zf:
+                    if 'word/document.xml' in zf.namelist():
+                        xml_bytes = zf.read('word/document.xml')
+                        root = ET.fromstring(xml_bytes)
+                        ns = {'w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}
+                        texts = [el.text.strip() for el in root.findall('.//w:t', ns) if el.text and el.text.strip()]
+                        if texts:
+                            extracted.append(' '.join(texts))
+        elif name.endswith('.txt') or name.endswith('.md') or name.endswith('.csv'):
             raw = uploaded_file.read()
             if isinstance(raw, bytes):
-                raw = raw.decode('utf-8', errors='ignore')
+                try:
+                    raw = raw.decode('utf-8')
+                except UnicodeDecodeError:
+                    raw = raw.decode('latin-1', errors='ignore')
             extracted.append(raw)
         if hasattr(uploaded_file, 'seek'):
             uploaded_file.seek(0)
     except Exception as e:
         print(f"[Doc Extractor] Error leyendo '{name}': {e}")
-    full_text = '\n'.join(extracted).strip()
+    full_text = re.sub(r'[ \t]+', ' ', '\n'.join(extracted)).strip()
     return full_text[:max_chars]
+
+
+def _normalize_preguntas_payload(raw_preguntas):
+    """Garantiza estructura uniforme (A/B/C/D, puntos, ids secuenciales) en todas las preguntas."""
+    clean = []
+    if not isinstance(raw_preguntas, list):
+        return clean
+    for idx, q in enumerate(raw_preguntas, start=1):
+        if not isinstance(q, dict):
+            continue
+        pregunta = str(q.get('pregunta') or '').strip()
+        opciones = [str(o).strip() for o in (q.get('opciones') or []) if str(o).strip()]
+        if not pregunta or len(opciones) < 2:
+            continue
+        resp = str(q.get('respuesta_correcta') or 'A').strip().upper()[:1]
+        if resp not in ('A', 'B', 'C', 'D'):
+            resp = 'A'
+        clean.append({
+            'id': idx,
+            'pregunta': pregunta,
+            'tipo': q.get('tipo', 'OPCION_MULTIPLE'),
+            'opciones': opciones[:4],
+            'respuesta_correcta': resp,
+            'explicacion': str(q.get('explicacion') or '').strip(),
+            'dificultad': q.get('dificultad', 'INTERMEDIO'),
+            'puntos': int(q.get('puntos') or 20),
+        })
+    if clean:
+        pts_each = 100 // len(clean)
+        for q in clean:
+            q['puntos'] = pts_each
+    return clean
 
 
 def generate_exam_practice(materia_nombre, tema_titulo, tema_descripcion='', nivel_educativo='', cantidad=5, dificultad='INTERMEDIO'):
     """
     Genera un simulador de examen / batería de ejercicios didácticos para estudiantes
-    de NIVEL COLEGIO (Secundaria / Bachillerato Escolar) basado en el tema avanzado por el docente.
-    
-    Materias objetivo: Lenguaje, Matemáticas, Física, Química, Biología, Historia y Ciencias Sociales.
+    de NIVEL COLEGIO (Secundaria / Bachillerato Escolar) basado en el tema o documento subido por el docente.
     """
     gemini_key = get_gemini_api_key()
     openai_key = get_openai_api_key()
@@ -67,8 +115,10 @@ def generate_exam_practice(materia_nombre, tema_titulo, tema_descripcion='', niv
     if gemini_key:
         try:
             result = _call_gemini_api(gemini_key, materia_nombre, tema_titulo, tema_descripcion, nivel_educativo, cantidad, dificultad)
-            if result and len(result.get('preguntas', [])) > 0:
-                result['motor_ia'] = 'Google Gemini 1.5/2.0 Flash (Nivel Colegio)'
+            norm = _normalize_preguntas_payload(result.get('preguntas') if isinstance(result, dict) else [])
+            if norm:
+                result['preguntas'] = norm
+                result['motor_ia'] = 'Google Gemini Flash (Nivel Colegio)'
                 return result
         except Exception as e:
             print(f"[AI Service] Error llamando a Gemini API: {e}. Usando motor escolar de respaldo.")
@@ -76,13 +126,24 @@ def generate_exam_practice(materia_nombre, tema_titulo, tema_descripcion='', niv
     if openai_key:
         try:
             result = _call_openai_api(openai_key, materia_nombre, tema_titulo, tema_descripcion, cantidad, dificultad)
-            if result and len(result.get('preguntas', [])) > 0:
+            norm = _normalize_preguntas_payload(result.get('preguntas') if isinstance(result, dict) else [])
+            if norm:
+                result['preguntas'] = norm
                 result['motor_ia'] = 'OpenAI GPT (Nivel Colegio)'
                 return result
         except Exception as e:
             print(f"[AI Service] Error llamando a OpenAI API: {e}. Usando motor escolar de respaldo.")
 
-    # Motor pedagógico escolar especializado
+    doc_result = _generate_practice_from_document_text(
+        materia_nombre=materia_nombre,
+        tema_titulo=tema_titulo,
+        tema_descripcion=tema_descripcion,
+        cantidad=cantidad,
+        dificultad=dificultad,
+    )
+    if doc_result and len(doc_result.get('preguntas', [])) > 0:
+        return doc_result
+
     fallback = _generate_school_level_practice(
         materia_nombre=materia_nombre,
         tema_titulo=tema_titulo,
@@ -90,29 +151,28 @@ def generate_exam_practice(materia_nombre, tema_titulo, tema_descripcion='', niv
         cantidad=cantidad,
         dificultad=dificultad
     )
+    fallback['preguntas'] = _normalize_preguntas_payload(fallback.get('preguntas', []))
     fallback['motor_ia'] = 'Motor Pedagógico EduSmart Escolar (Colegio)'
     return fallback
 
 
 def _call_gemini_api(api_key, materia, tema, descripcion, nivel, cantidad, dificultad):
     """Llama a la API de Google Gemini calibrada estrictamente para NIVEL COLEGIO / SECUNDARIA."""
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={api_key}"
-    
     prompt = f"""
 Actúa como un profesor de COLEGIO (Educación Secundaria / Bachillerato Escolar) en la materia escolar "{materia}".
 IMPORTANTE: Este contenido es exclusivamente para ESTUDIANTES DE COLEGIO (Secundaria). NO utilices nivel ni conceptos universitarios.
-El docente de colegio acaba de completar en el aula el siguiente tema escolar:
+El docente de colegio acaba de subir el siguiente tema o documento escolar:
 - TEMA: "{tema}"
-- DETALLES: "{descripcion or 'Contenido curricular oficial de colegio'}"
+- CONTENIDO / DOCUMENTO SUBIDO: "{(descripcion or 'Contenido curricular oficial de colegio')[:5500]}"
 - CURSO / NIVEL: "{nivel or 'Secundaria'}"
 - DIFICULTAD ESCOLAR: {dificultad}
 
-Diseña un simulador de examen escolar con exactamente {cantidad} ejercicios prácticos y didácticos.
+Diseña un simulador de examen escolar con exactamente {cantidad} ejercicios prácticos y didácticos BASADOS DIRECTAMENTE en el contenido del documento/tema anterior.
 Requisitos pedagógicos para colegio:
 1. Enunciados comprensibles, claros y motivadores para adolescentes de colegio.
-2. 4 opciones etiquetadas exactamente con letras A), B), C), D).
+2. 4 opciones etiquetadas exactamente con letras A), B), C), D) variando cuál es la correcta.
 3. La letra de la opción correcta ("A", "B", "C" o "D").
-4. Una explicación paso a paso comprensible para un estudiante de colegio, explicando la regla, fórmula o procedimiento para que aprenda si se equivoca.
+4. Una explicación paso a paso comprensible para un estudiante de colegio, explicando la regla, fórmula o procedimiento.
 5. Nivel de dificultad escolar ('FACIL', 'INTERMEDIO' o 'AVANZADO').
 
 RESPONDE ÚNICAMENTE CON UN OBJETO JSON VÁLIDO SIN TEXTO NI MARKDOWN EXTRA.
@@ -147,22 +207,29 @@ Estructura JSON:
         "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"}
     }
 
-    resp = requests.post(url, headers=headers, json=payload, timeout=20)
-    if resp.status_code != 200:
-        raise Exception(f"HTTP {resp.status_code}: {resp.text}")
-
-    data = resp.json()
-    raw_text = data['candidates'][0]['content']['parts'][0]['text'].strip()
-    cleaned = re.sub(r'^```json\s*', '', raw_text)
-    cleaned = re.sub(r'\s*```$', '', cleaned)
-    return json.loads(cleaned)
+    last_err = None
+    for model_name in ('gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+        resp = requests.post(url, headers=headers, json=payload, timeout=25)
+        if resp.status_code == 200:
+            data = resp.json()
+            raw_text = data['candidates'][0]['content']['parts'][0]['text'].strip()
+            cleaned = re.sub(r'^```json\s*', '', raw_text)
+            cleaned = re.sub(r'\s*```$', '', cleaned)
+            return json.loads(cleaned)
+        last_err = f"HTTP {resp.status_code} ({model_name}): {resp.text[:200]}"
+    raise Exception(last_err or "Gemini API error")
 
 
 def _call_openai_api(api_key, materia, tema, descripcion, cantidad, dificultad):
     url = "https://api.openai.com/v1/chat/completions"
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-    system_prompt = f"Eres un profesor de colegio de secundaria en la asignatura escolar de {materia}. Crea preguntas didácticas de examen escolar en formato JSON estricto."
-    user_prompt = f"Genera {cantidad} ejercicios escolares tipo examen para estudiantes de secundaria sobre '{tema}'. Opciones A, B, C, D con explicación didáctica paso a paso."
+    system_prompt = f"Eres un profesor de colegio de secundaria en la asignatura escolar de {materia}. Crea preguntas didácticas de examen escolar en formato JSON estricto basadas en el contenido proporcionado."
+    user_prompt = (
+        f"Genera exactamente {cantidad} ejercicios escolares de nivel {dificultad} para estudiantes de secundaria "
+        f"sobre '{tema}' usando este contenido:\n{(descripcion or '')[:4500]}\n\n"
+        f"Devuelve JSON con claves 'titulo', 'descripcion', 'tiempo_limite_minutos', y 'preguntas' (cada pregunta con 'id', 'pregunta', 'tipo', 'opciones' A-D, 'respuesta_correcta' letra A-D, 'explicacion', 'dificultad', 'puntos')."
+    )
 
     payload = {
         "model": "gpt-4o-mini",
@@ -178,6 +245,178 @@ def _call_openai_api(api_key, materia, tema, descripcion, cantidad, dificultad):
         content = resp.json()['choices'][0]['message']['content']
         return json.loads(content)
     raise Exception(f"OpenAI error {resp.status_code}")
+
+
+_STOPWORDS_ES = {
+    'sobre', 'entre', 'desde', 'hasta', 'donde', 'cuando', 'como', 'para', 'porque',
+    'pero', 'aunque', 'mientras', 'todos', 'todas', 'este', 'esta', 'estos', 'estas',
+    'aquel', 'aquella', 'puede', 'pueden', 'tienen', 'tiene', 'hacer', 'siendo', 'cada',
+    'otros', 'otras', 'mismo', 'misma', 'muy', 'mas', 'tambien', 'ademas', 'forma',
+    'manera', 'ejemplo', 'parte', 'dentro', 'fuera', 'segun', 'hacia', 'solo', 'mediante',
+    'cual', 'cuales', 'quien', 'quienes', 'siempre', 'nunca', 'durante', 'antes', 'despues',
+}
+
+
+def _place_options_varied(correct_text, distractors, seed_key):
+    """Ubica la opción correcta en A/B/C/D de forma distribuida y limpia."""
+    letters = ['A', 'B', 'C', 'D']
+    pos = int(hashlib.md5(seed_key.encode('utf-8')).hexdigest()[:6], 16) % 4
+    unique_dist = []
+    for d in distractors:
+        d_clean = str(d).strip()
+        if d_clean and d_clean.lower() != correct_text.strip().lower() and d_clean not in unique_dist:
+            unique_dist.append(d_clean)
+    defaults = [
+        'Ninguna de las afirmaciones anteriores corresponde al tema estudiado.',
+        'Es un concepto contrario que no aplica en este contexto escolar.',
+        'Corresponde únicamente a una suposición sin respaldo del tema.',
+    ]
+    for fb in defaults:
+        if len(unique_dist) >= 3:
+            break
+        if fb not in unique_dist:
+            unique_dist.append(fb)
+
+    ordered = unique_dist[:3]
+    ordered.insert(pos, correct_text.strip())
+    opciones = [f"{letters[i]}) {ordered[i]}" for i in range(4)]
+    return opciones, letters[pos]
+
+
+def _generate_practice_from_document_text(materia_nombre, tema_titulo, tema_descripcion, cantidad=5, dificultad='INTERMEDIO'):
+    """
+    Construye preguntas didácticas directamente desde definiciones, conceptos y oraciones
+    reales extraídas del documento Word/PDF/TXT o descripción subida por el profesor.
+    """
+    raw = (tema_descripcion or '').strip()
+    if not raw or len(raw) < 60:
+        return None
+
+    # Limpiar encabezados técnicos agregados por el cargador
+    cleaned = re.sub(r'Contenido del documento\s*\([^)]*\)\s*:?', '', raw, flags=re.IGNORECASE).strip()
+    raw_segments = re.split(r'(?<=[.!?])\s+|\n+', cleaned)
+
+    oraciones = []
+    for seg in raw_segments:
+        s = re.sub(r'\s+', ' ', seg).strip(' -•*\t')
+        if len(s) < 32 or len(s) > 260:
+            continue
+        if len(s.split()) < 6:
+            continue
+        if s.lower().startswith(('página ', 'page ', 'http://', 'https://')):
+            continue
+        if s not in oraciones:
+            oraciones.append(s)
+
+    if not oraciones:
+        return None
+
+    clean_t = (tema_titulo or 'Contenido del Documento').replace('"', '').replace("'", "").strip()
+    preguntas = []
+    generic_bank = _generate_school_level_practice(
+        materia_nombre=materia_nombre,
+        tema_titulo=tema_titulo,
+        tema_descripcion='',
+        cantidad=max(cantidad, 5),
+        dificultad=dificultad,
+    ).get('preguntas', [])
+
+    # Extraer términos clave globales para distractores realistas de completar
+    terminos_globales = []
+    for s in oraciones:
+        for w in re.findall(r'\b[A-Za-zÁÉÍÓÚÑáéíóúñ]{5,}\b', s):
+            wl = w.lower()
+            if wl not in _STOPWORDS_ES and w not in terminos_globales:
+                terminos_globales.append(w)
+
+    for idx, sent in enumerate(oraciones):
+        if len(preguntas) >= cantidad:
+            break
+
+        # 1) Si el documento contiene definición "Concepto: explicación" o "Concepto es/son ..."
+        match_def = re.match(r'^([A-ZÁÉÍÓÚÑ][^:]{2,55}):\s+(.{20,200})$', sent)
+        if match_def and len(match_def.group(1).split()) <= 6:
+            concepto = match_def.group(1).strip()
+            definicion = match_def.group(2).strip().rstrip('.') + '.'
+            other_defs = [
+                re.sub(r'^[^:]+:\s+', '', o).strip()
+                for j, o in enumerate(oraciones) if j != idx and len(o) >= 25
+            ]
+            other_defs.append(f'Es una magnitud sin relación con "{concepto}" dentro de {materia_nombre}.')
+            other_defs.append(f'Es el procedimiento inverso que anula por completo a "{concepto}".')
+            opciones, letra = _place_options_varied(definicion, other_defs, f"def_{idx}_{concepto}")
+            preguntas.append({
+                'id': len(preguntas) + 1,
+                'pregunta': f'Según el material de "{clean_t}", ¿qué describe correctamente a "{concepto}"?',
+                'tipo': 'OPCION_MULTIPLE',
+                'opciones': opciones,
+                'respuesta_correcta': letra,
+                'explicacion': f'En el documento del docente se define explícitamente: "{sent}".',
+                'dificultad': dificultad,
+                'puntos': 20,
+            })
+            continue
+
+        # 2) Pregunta de completar término clave real dentro de una oración del documento
+        palabras_sent = [
+            w for w in re.findall(r'\b[A-Za-zÁÉÍÓÚÑáéíóúñ]{5,}\b', sent)
+            if w.lower() not in _STOPWORDS_ES
+        ]
+        if palabras_sent and idx % 2 == 1:
+            target_word = max(palabras_sent, key=len)
+            enunciado_blanco = re.sub(r'\b' + re.escape(target_word) + r'\b', '________', sent, count=1)
+            dist_words = [w for w in terminos_globales if w.lower() != target_word.lower()][:5]
+            opciones, letra = _place_options_varied(target_word, dist_words, f"cloze_{idx}_{target_word}")
+            preguntas.append({
+                'id': len(preguntas) + 1,
+                'pregunta': f'Completa el enunciado extraído de la guía de "{clean_t}": "{enunciado_blanco}"',
+                'tipo': 'OPCION_MULTIPLE',
+                'opciones': opciones,
+                'respuesta_correcta': letra,
+                'explicacion': f'El texto del documento establece textualmente: "{sent}".',
+                'dificultad': dificultad,
+                'puntos': 20,
+            })
+            continue
+
+        # 3) Pregunta de comprensión sobre afirmación directa del documento
+        otras = [o for j, o in enumerate(oraciones) if j != idx]
+        distractores = [
+            f'El documento indica que "{clean_t}" no guarda ninguna relación con {materia_nombre}.',
+            f'Según el texto, los principios de "{clean_t}" nunca pueden aplicarse a ejercicios reales.',
+        ]
+        if otras:
+            # Invertir ligeramente sentido de otra afirmación para distractor verosímil
+            distractores.append(f'No es cierto que {otras[0][0].lower() + otras[0][1:].rstrip(".")}.')
+        opciones, letra = _place_options_varied(sent.rstrip('.') + '.', distractores, f"comp_{idx}_{sent[:20]}")
+        preguntas.append({
+            'id': len(preguntas) + 1,
+            'pregunta': f'De acuerdo con el documento de "{clean_t}", ¿cuál de las siguientes afirmaciones es correcta?',
+            'tipo': 'OPCION_MULTIPLE',
+            'opciones': opciones,
+            'respuesta_correcta': letra,
+            'explicacion': f'Concepto tomado directamente del contenido subido: "{sent}".',
+            'dificultad': dificultad,
+            'puntos': 20,
+        })
+
+    # Completar si el documento tuvo pocas oraciones
+    for gq in generic_bank:
+        if len(preguntas) >= cantidad:
+            break
+        preguntas.append(dict(gq))
+
+    preguntas = _normalize_preguntas_payload(preguntas[:cantidad])
+    if not preguntas:
+        return None
+
+    return {
+        'titulo': f'Evaluación IA: {clean_t}',
+        'descripcion': f'Cuestionario generado automáticamente a partir del contenido y documento subido en {materia_nombre} sobre "{clean_t}".',
+        'tiempo_limite_minutos': max(10, len(preguntas) * 3),
+        'preguntas': preguntas,
+        'motor_ia': 'Motor Pedagógico EduSmart (Basado en Documento)',
+    }
 
 
 # ==============================================================================

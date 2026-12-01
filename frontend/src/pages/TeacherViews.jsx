@@ -6,7 +6,7 @@ import {
   BookOpen, CheckSquare, Square, Layers, Trash2, Edit3, X, TrendingUp,
   ChevronDown, ChevronUp, RefreshCw, EyeOff, Bell, ExternalLink, RotateCcw,
   Check, FileText, School, GraduationCap, Sparkles, Calculator, Target, Activity,
-  ArrowUpRight, ArrowDownRight, History, Edit, FileCheck, CheckCheck, Compass
+  ArrowUpRight, ArrowDownRight, History, Edit, FileCheck, CheckCheck, Compass, Upload
 } from 'lucide-react';
 import apiFetch, { teacherAPI, commonAPI, topicTrackerAPI, aiPracticeAPI, analisisNumericoAPI } from '../api';
 import { Loading, EmptyState, Modal, Alert, ProgressBar, StatCard, MiniBarChart } from '../components';
@@ -603,8 +603,11 @@ const NEXT_STATE = {
 function AddTemaModal({ materiaId, onClose, onCreated }) {
   const [form, setForm] = useState({ titulo: '', descripcion: '', unidad: '', orden: 0, estado: 'COMPLETADO' });
   const [archivo, setArchivo] = useState(null);
+  const [generarIa, setGenerarIa] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  const esDocAntiguo = archivo && archivo.name.toLowerCase().endsWith('.doc') && !archivo.name.toLowerCase().endsWith('.docx');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -619,11 +622,11 @@ function AddTemaModal({ materiaId, onClose, onCreated }) {
         fd.append('unidad', form.unidad);
         fd.append('orden', form.orden);
         fd.append('estado', form.estado);
-        fd.append('auto_generar_ia', form.estado === 'COMPLETADO' ? 'true' : 'false');
+        fd.append('auto_generar_ia', generarIa ? 'true' : 'false');
         fd.append('archivo', archivo);
         payload = fd;
       } else {
-        payload = { ...form, auto_generar_ia: form.estado === 'COMPLETADO' };
+        payload = { ...form, auto_generar_ia: generarIa };
       }
       const created = await topicTrackerAPI.crearTema(materiaId, payload);
       onCreated(created);
@@ -645,7 +648,7 @@ function AddTemaModal({ materiaId, onClose, onCreated }) {
         }}>
           <Sparkles size={15} style={{ flexShrink: 0, marginTop: 2 }} />
           <span>
-            Sube un documento <strong>Word (.docx) o PDF</strong> o describe tu tema. Al marcarlo como <strong>Terminado</strong>, la IA generará y publicará automáticamente el cuestionario en el perfil del estudiante.
+            Sube un documento <strong>Word (.docx), PDF o TXT</strong> o describe tu tema. La IA analizará el contenido y publicará automáticamente el cuestionario en el perfil de tus estudiantes.
           </span>
         </div>
         {error && <Alert type="error" onClose={() => setError('')}>{error}</Alert>}
@@ -673,7 +676,11 @@ function AddTemaModal({ materiaId, onClose, onCreated }) {
             <select
               className="form-control"
               value={form.estado}
-              onChange={e => setForm(p => ({ ...p, estado: e.target.value }))}
+              onChange={e => {
+                const nextEstado = e.target.value;
+                setForm(p => ({ ...p, estado: nextEstado }));
+                if (nextEstado === 'COMPLETADO') setGenerarIa(true);
+              }}
             >
               <option value="COMPLETADO">Terminado (Generar Evaluación IA)</option>
               <option value="EN_PROGRESO">En Progreso</option>
@@ -682,17 +689,23 @@ function AddTemaModal({ materiaId, onClose, onCreated }) {
           </div>
         </div>
         <div className="form-group">
-          <label className="form-label">Documento del Tema (Word o PDF)</label>
+          <label className="form-label">Documento del Tema (Word .docx, PDF o TXT)</label>
           <input
             type="file"
             accept=".pdf,.doc,.docx,.txt"
             className="form-control"
-            onChange={e => setArchivo(e.target.files?.[0] || null)}
+            onChange={e => {
+              const file = e.target.files?.[0] || null;
+              setArchivo(file);
+              if (file) setGenerarIa(true);
+            }}
             style={{ padding: '6px 10px', fontSize: 12 }}
           />
           {archivo && (
-            <div style={{ fontSize: 11, color: '#059669', marginTop: 4, fontWeight: 600 }}>
-              ✓ Archivo listo para analizar con IA: {archivo.name}
+            <div style={{ fontSize: 11, color: esDocAntiguo ? '#B45309' : '#059669', marginTop: 4, fontWeight: 600 }}>
+              {esDocAntiguo
+                ? `⚠ Archivo .doc antiguo seleccionado (${archivo.name}). Se recomienda guardar como .docx o .pdf para extraer todo el texto.`
+                : `✓ Archivo listo para analizar con IA: ${archivo.name}`}
             </div>
           )}
         </div>
@@ -705,10 +718,21 @@ function AddTemaModal({ materiaId, onClose, onCreated }) {
             onChange={e => setForm(p => ({ ...p, descripcion: e.target.value }))}
           />
         </div>
+        <label style={{
+          display: 'flex', alignItems: 'center', gap: 8, fontSize: 12,
+          fontWeight: 600, color: '#3730A3', cursor: 'pointer', marginBottom: 4
+        }}>
+          <input
+            type="checkbox"
+            checked={generarIa}
+            onChange={e => setGenerarIa(e.target.checked)}
+          />
+          Generar y publicar cuestionario con IA automáticamente en el perfil de los estudiantes
+        </label>
         <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 16 }}>
           <button type="button" className="btn btn-secondary" onClick={onClose}>Cancelar</button>
           <button type="submit" className="btn btn-primary" disabled={loading} style={{ background: '#4338CA' }}>
-            <Sparkles size={14} /> {loading ? 'Generando...' : 'Guardar y Generar IA'}
+            <Sparkles size={14} /> {loading ? 'Analizando y generando...' : (generarIa ? 'Guardar y Generar IA' : 'Guardar Tema')}
           </button>
         </div>
       </form>
@@ -1036,6 +1060,27 @@ export function TeacherEvaluacionesIAView({ onNavigate }) {
   const [deleting, setDeleting] = useState(null);
   const [generatingAi, setGeneratingAi] = useState(null);
   const [aiSuccessMsg, setAiSuccessMsg] = useState(null);
+  const [aiFeedbackType, setAiFeedbackType] = useState('success');
+  const [previewPractica, setPreviewPractica] = useState(null);
+  const [uploadDocTema, setUploadDocTema] = useState(null);
+  const [uploadDocFile, setUploadDocFile] = useState(null);
+  const [uploadDocCantidad, setUploadDocCantidad] = useState(5);
+  const [uploadDocDificultad, setUploadDocDificultad] = useState('INTERMEDIO');
+  const [uploadingDoc, setUploadingDoc] = useState(false);
+
+  const showAiBanner = (msg, type = 'success', durationMs = 7000) => {
+    setAiFeedbackType(type);
+    setAiSuccessMsg(msg);
+    if (durationMs > 0) setTimeout(() => setAiSuccessMsg(null), durationMs);
+  };
+
+  const recomputeStats = (all) => {
+    const total = all.length;
+    const completados = all.filter(t => t.estado === 'COMPLETADO').length;
+    const en_progreso = all.filter(t => t.estado === 'EN_PROGRESO').length;
+    const pendientes  = all.filter(t => t.estado === 'PENDIENTE').length;
+    setStats({ total, completados, en_progreso, pendientes, porcentaje_avance: total > 0 ? Math.round(completados / total * 100) : 0 });
+  };
 
   const [selectedColegioId, setSelectedColegioId] = useState(null);
   const [selectedCursoId, setSelectedCursoId]     = useState(null);
@@ -1098,26 +1143,19 @@ export function TeacherEvaluacionesIAView({ onNavigate }) {
     setToggling(tema.id);
     try {
       const updated = await topicTrackerAPI.actualizarTema(selectedMateriaId, tema.id, { estado: nextState });
-      setTemas(prev => prev.map(t => t.id === tema.id ? {
-        ...t, ...updated,
-        tiene_practica: updated.tiene_simulador_examen !== undefined ? updated.tiene_simulador_examen : t.tiene_practica,
-        practica_id: updated.practica_id || t.practica_id
-      } : t));
-
-      if (updated.tiene_simulador_examen) {
-        setAiSuccessMsg(`✨ ¡Tema completado! Se ha generado automáticamente el simulador de examen con IA para los estudiantes.`);
-        setTimeout(() => setAiSuccessMsg(null), 5000);
-      }
-
       setTemas(prev => {
-        const all = prev;
-        const total = all.length;
-        const completados = all.filter(t => t.estado === 'COMPLETADO').length;
-        const en_progreso = all.filter(t => t.estado === 'EN_PROGRESO').length;
-        const pendientes  = all.filter(t => t.estado === 'PENDIENTE').length;
-        setStats({ total, completados, en_progreso, pendientes, porcentaje_avance: total > 0 ? Math.round(completados / total * 100) : 0 });
+        const all = prev.map(t => t.id === tema.id ? {
+          ...t, ...updated,
+          tiene_practica: updated.tiene_simulador_examen !== undefined ? updated.tiene_simulador_examen : t.tiene_practica,
+          practica_id: updated.practica_id || t.practica_id
+        } : t);
+        recomputeStats(all);
         return all;
       });
+
+      if (updated.tiene_simulador_examen) {
+        showAiBanner(`✨ ¡Tema completado! Cuestionario IA activo (${updated.practica_total_preguntas || 5} preguntas) para ${selectedMateria?.total_estudiantes ?? 0} estudiantes.`);
+      }
     } catch (err) {
       console.error('Error toggling tema:', err);
     } finally {
@@ -1129,13 +1167,63 @@ export function TeacherEvaluacionesIAView({ onNavigate }) {
     setGeneratingAi(tema.id);
     try {
       const res = await aiPracticeAPI.generarPracticaTema(tema.id, { cantidad: 5, dificultad: 'INTERMEDIO' });
-      setTemas(prev => prev.map(t => t.id === tema.id ? { ...t, tiene_practica: true, practica_id: res.practica_id } : t));
-      setAiSuccessMsg(`✨ ¡Simulador con IA generado con éxito para "${tema.titulo}" (${res.total_preguntas} ejercicios)! Notificaciones enviadas.`);
-      setTimeout(() => setAiSuccessMsg(null), 5000);
+      setTemas(prev => prev.map(t => t.id === tema.id ? {
+        ...t,
+        tiene_practica: true,
+        practica_id: res.practica_id,
+        practica_total_preguntas: res.total_preguntas,
+        tiene_documento: res.documento_extraido ?? t.tiene_documento,
+        motor_ia: res.motor_ia,
+      } : t));
+      const origen = res.documento_chars > 0 ? `analizando el documento (${res.documento_chars} caracteres)` : 'desde la descripción del tema';
+      showAiBanner(`✨ Cuestionario IA generado para "${tema.titulo}" (${res.total_preguntas} preguntas, ${origen}). Notificados: ${res.notificados ?? 0} estudiantes.`);
     } catch (err) {
       alert('Error generando simulador con IA: ' + (err.message || 'Error del servidor'));
     } finally {
       setGeneratingAi(null);
+    }
+  };
+
+  const handleVerPractica = async (tema) => {
+    if (!tema.practica_id) return;
+    setPreviewPractica({ loading: true, tema, data: null, error: '' });
+    try {
+      const data = await aiPracticeAPI.getPracticaDetail(tema.practica_id);
+      setPreviewPractica({ loading: false, tema, data, error: '' });
+    } catch (err) {
+      setPreviewPractica({ loading: false, tema, data: null, error: err.message || 'No se pudo cargar la vista previa del cuestionario.' });
+    }
+  };
+
+  const handleUploadDocSubmit = async (e) => {
+    e.preventDefault();
+    if (!uploadDocTema || !uploadDocFile) return;
+    setUploadingDoc(true);
+    try {
+      const fd = new FormData();
+      fd.append('archivo', uploadDocFile);
+      fd.append('cantidad', String(uploadDocCantidad));
+      fd.append('dificultad', uploadDocDificultad);
+      const res = await aiPracticeAPI.generarPracticaTema(uploadDocTema.id, fd);
+      setTemas(prev => prev.map(t => t.id === uploadDocTema.id ? {
+        ...t,
+        tiene_practica: true,
+        practica_id: res.practica_id,
+        practica_total_preguntas: res.total_preguntas,
+        tiene_documento: res.documento_extraido ?? t.tiene_documento,
+        motor_ia: res.motor_ia,
+      } : t));
+      if (res.archivo_sin_texto) {
+        showAiBanner(`⚠ Se subió "${uploadDocFile.name}" pero no se pudo extraer texto legible (usa .docx, PDF con texto o .txt). Se generó con el título/descripción (${res.total_preguntas} preguntas).`, 'warning', 9000);
+      } else {
+        showAiBanner(`✨ Documento leído (${res.documento_chars} caracteres) y cuestionario de "${uploadDocTema.titulo}" actualizado con ${res.total_preguntas} preguntas para ${res.notificados ?? 0} estudiantes.`);
+      }
+      setUploadDocTema(null);
+      setUploadDocFile(null);
+    } catch (err) {
+      alert('Error procesando el documento: ' + (err.message || 'Error del servidor'));
+    } finally {
+      setUploadingDoc(false);
     }
   };
 
@@ -1146,11 +1234,7 @@ export function TeacherEvaluacionesIAView({ onNavigate }) {
       await topicTrackerAPI.eliminarTema(selectedMateriaId, tema.id);
       setTemas(prev => {
         const all = prev.filter(t => t.id !== tema.id);
-        const total = all.length;
-        const completados = all.filter(t => t.estado === 'COMPLETADO').length;
-        const en_progreso = all.filter(t => t.estado === 'EN_PROGRESO').length;
-        const pendientes  = all.filter(t => t.estado === 'PENDIENTE').length;
-        setStats({ total, completados, en_progreso, pendientes, porcentaje_avance: total > 0 ? Math.round(completados / total * 100) : 0 });
+        recomputeStats(all);
         return all;
       });
     } catch (err) { console.error(err); }
@@ -1159,17 +1243,22 @@ export function TeacherEvaluacionesIAView({ onNavigate }) {
 
   const handleTemaCreated = (newTema) => {
     setTemas(prev => {
-      const all = [...prev, newTema];
-      const total = all.length;
-      const completados = all.filter(t => t.estado === 'COMPLETADO').length;
-      const en_progreso = all.filter(t => t.estado === 'EN_PROGRESO').length;
-      const pendientes  = all.filter(t => t.estado === 'PENDIENTE').length;
-      setStats({ total, completados, en_progreso, pendientes, porcentaje_avance: total > 0 ? Math.round(completados / total * 100) : 0 });
+      const exists = prev.some(t => t.id === newTema.id);
+      const all = exists ? prev.map(t => (t.id === newTema.id ? { ...t, ...newTema } : t)) : [...prev, newTema];
+      recomputeStats(all);
       return all;
     });
-    if (newTema?.tiene_practica) {
-      setAiSuccessMsg(`✨ ¡Contenido "${newTema.titulo}" publicado y evaluación con IA generada automáticamente para tus estudiantes!`);
-      setTimeout(() => setAiSuccessMsg(null), 6000);
+    const totalEst = newTema?.total_estudiantes ?? selectedMateria?.total_estudiantes ?? 0;
+    if (newTema?.archivo_sin_texto) {
+      showAiBanner(`⚠ Tema "${newTema.titulo}" guardado, pero el archivo no contiene texto extraíble (convierte .doc o PDF escaneado a .docx/.txt para preguntas basadas en el texto).`, 'warning', 9000);
+    } else if (newTema?.tiene_practica) {
+      const docInfo = newTema.tiene_documento ? 'basado en el documento subido' : 'desde la descripción del tema';
+      const pregInfo = newTema.practica_total_preguntas ? `${newTema.practica_total_preguntas} preguntas` : 'cuestionario IA';
+      if (totalEst === 0) {
+        showAiBanner(`✓ Cuestionario IA generado (${pregInfo}, ${docInfo}), pero esta materia tiene 0 estudiantes inscritos aún.`, 'warning', 9000);
+      } else {
+        showAiBanner(`✨ ¡Contenido "${newTema.titulo}" publicado (${pregInfo}, ${docInfo}) y visible para tus ${totalEst} estudiantes!`);
+      }
     }
   };
 
@@ -1216,6 +1305,14 @@ export function TeacherEvaluacionesIAView({ onNavigate }) {
                   <span style={{ fontWeight: 700, color: '#0369A1', background: '#E0F2FE', padding: '2px 8px', borderRadius: 6 }}>{selectedCurso?.curso_nombre}</span>
                   <span style={{ color: '#94A3B8' }}>›</span>
                   <span style={{ fontWeight: 700, color: '#3730A3', background: '#EEF2FF', padding: '2px 8px', borderRadius: 6 }}>{selectedMateria?.materia_nombre}</span>
+                  <span style={{
+                    fontWeight: 700,
+                    color: (selectedMateria?.total_estudiantes ?? 0) > 0 ? '#065F46' : '#B45309',
+                    background: (selectedMateria?.total_estudiantes ?? 0) > 0 ? '#ECFDF5' : '#FEF3C7',
+                    padding: '2px 8px', borderRadius: 6, display: 'inline-flex', alignItems: 'center', gap: 4
+                  }}>
+                    <Users size={11} /> {selectedMateria?.total_estudiantes ?? 0} estudiantes
+                  </span>
                 </div>
               )}
             </div>
@@ -1238,6 +1335,20 @@ export function TeacherEvaluacionesIAView({ onNavigate }) {
               )}
             </div>
           </div>
+
+      {/* Warning when selected materia has 0 students */}
+      {selectedMateriaId && (selectedMateria?.total_estudiantes ?? 0) === 0 && (
+        <div style={{
+          background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: 10,
+          padding: '10px 14px', fontSize: 12.5, color: '#92400E',
+          display: 'flex', alignItems: 'center', gap: 8
+        }}>
+          <AlertTriangle size={16} color="#D97706" style={{ flexShrink: 0 }} />
+          <span>
+            La materia <strong>{selectedMateria?.materia_nombre}</strong> ({selectedCurso?.curso_nombre}) tiene <strong>0 estudiantes inscritos</strong> actualmente. Los cuestionarios que generes aquí se mostrarán en cuanto haya estudiantes inscritos en este curso.
+          </span>
+        </div>
+      )}
 
       {/*  STATS CARDS + PROGRESS BAR  */}
       {selectedMateriaId && (
@@ -1300,13 +1411,21 @@ export function TeacherEvaluacionesIAView({ onNavigate }) {
           background: '#FFFFFF', borderRadius: 12, border: '1px solid #E2E8F0',
           boxShadow: '0 2px 8px rgba(0,0,0,0.04)', overflow: 'hidden'
         }}>
-          {/* AI Success Alert */}
+          {/* AI Feedback Alert */}
           {aiSuccessMsg && (
             <div style={{
-              background: '#F0FDF4', borderBottom: '1.5px solid #BBF7D0', color: '#166534',
-              padding: '10px 16px', fontSize: 13, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8
+              background: aiFeedbackType === 'warning' ? '#FFFBEB' : '#F0FDF4',
+              borderBottom: `1.5px solid ${aiFeedbackType === 'warning' ? '#FDE68A' : '#BBF7D0'}`,
+              color: aiFeedbackType === 'warning' ? '#92400E' : '#166534',
+              padding: '10px 16px', fontSize: 13, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8
             }}>
-              <Sparkles size={16} color="#16A34A" /> {aiSuccessMsg}
+              <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {aiFeedbackType === 'warning' ? <AlertTriangle size={16} color="#D97706" /> : <Sparkles size={16} color="#16A34A" />}
+                {aiSuccessMsg}
+              </span>
+              <button onClick={() => setAiSuccessMsg(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit' }}>
+                <X size={14} />
+              </button>
             </div>
           )}
 
@@ -1427,6 +1546,14 @@ export function TeacherEvaluacionesIAView({ onNavigate }) {
                           fontSize: 11, background: cfg.bg, color: cfg.color,
                           padding: '1px 7px', borderRadius: 6, fontWeight: 700, border: `1px solid ${cfg.color}44`
                         }}>{cfg.label}</span>
+                        {tema.tiene_documento && (
+                          <span style={{
+                            fontSize: 10.5, background: '#EFF6FF', color: '#1D4ED8',
+                            padding: '1px 7px', borderRadius: 6, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 3
+                          }}>
+                            <FileText size={10} /> Doc analizado
+                          </span>
+                        )}
                       </div>
                       {tema.descripcion && (
                         <p style={{ fontSize: '12px', color: '#64748B', margin: '3px 0 0', lineHeight: 1.4 }}>
@@ -1436,23 +1563,37 @@ export function TeacherEvaluacionesIAView({ onNavigate }) {
                     </div>
 
                     {/* Actions */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                       {/* AI Exam Practice Action */}
                       {tema.tiene_practica ? (
-                        <button
-                          onClick={() => handleGenerarPractica(tema)}
-                          disabled={generatingAi === tema.id}
-                          title="Evaluación IA publicada en el perfil del estudiante. Clic para regenerar preguntas."
-                          style={{
-                            padding: '5px 10px', borderRadius: 6, fontSize: 11.5, fontWeight: 700,
-                            background: '#ECFDF5', color: '#065F46', border: '1px solid #A7F3D0',
-                            cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5,
-                            whiteSpace: 'nowrap'
-                          }}
-                        >
-                          <Sparkles size={12} color="#059669" />
-                          {generatingAi === tema.id ? 'Regenerando...' : '✓ Evaluación IA Publicada'}
-                        </button>
+                        <>
+                          <button
+                            onClick={() => handleVerPractica(tema)}
+                            title="Previsualizar el cuestionario generado tal como lo verán los estudiantes"
+                            style={{
+                              padding: '5px 9px', borderRadius: 6, fontSize: 11.5, fontWeight: 700,
+                              background: '#EEF2FF', color: '#3730A3', border: '1px solid #C7D2FE',
+                              cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4,
+                              whiteSpace: 'nowrap'
+                            }}
+                          >
+                            <Eye size={12} /> Ver ({tema.practica_total_preguntas || 5})
+                          </button>
+                          <button
+                            onClick={() => handleGenerarPractica(tema)}
+                            disabled={generatingAi === tema.id}
+                            title="Evaluación IA publicada en el perfil del estudiante. Clic para regenerar preguntas."
+                            style={{
+                              padding: '5px 10px', borderRadius: 6, fontSize: 11.5, fontWeight: 700,
+                              background: '#ECFDF5', color: '#065F46', border: '1px solid #A7F3D0',
+                              cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5,
+                              whiteSpace: 'nowrap'
+                            }}
+                          >
+                            <Sparkles size={12} color="#059669" />
+                            {generatingAi === tema.id ? 'Regenerando...' : '✓ Publicada'}
+                          </button>
+                        </>
                       ) : (
                         <button
                           onClick={() => handleGenerarPractica(tema)}
@@ -1469,6 +1610,19 @@ export function TeacherEvaluacionesIAView({ onNavigate }) {
                           {generatingAi === tema.id ? 'Generando...' : 'Generar Simulador IA'}
                         </button>
                       )}
+
+                      <button
+                        onClick={() => { setUploadDocTema(tema); setUploadDocFile(null); }}
+                        title="Subir o reemplazar documento Word (.docx), PDF o TXT y regenerar preguntas IA"
+                        style={{
+                          padding: '5px 9px', borderRadius: 6, fontSize: 11.5, fontWeight: 600,
+                          border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#334155',
+                          cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4,
+                          whiteSpace: 'nowrap'
+                        }}
+                      >
+                        <Upload size={11} /> Doc
+                      </button>
 
                       <button
                         onClick={() => handleToggleEstado(tema)}
@@ -1521,6 +1675,116 @@ export function TeacherEvaluacionesIAView({ onNavigate }) {
           onClose={() => setShowAddModal(false)}
           onCreated={handleTemaCreated}
         />
+      )}
+
+      {/*  UPLOAD DOC TO EXISTING TEMA MODAL  */}
+      {uploadDocTema && (
+        <Modal open={true} onClose={() => setUploadDocTema(null)} title={`Subir Documento para "${uploadDocTema.titulo}"`}>
+          <form onSubmit={handleUploadDocSubmit}>
+            <div style={{
+              background: '#EEF2FF', border: '1px solid #C7D2FE', borderRadius: 8,
+              padding: '10px 12px', marginBottom: 14, fontSize: 12, color: '#3730A3'
+            }}>
+              Sube un archivo <strong>.docx</strong>, <strong>.pdf</strong> o <strong>.txt</strong>. La IA extraerá el texto del documento y regenerará preguntas basadas directamente en él.
+            </div>
+            <div className="form-group">
+              <label className="form-label">Archivo del Tema <span className="required">*</span></label>
+              <input
+                type="file"
+                accept=".pdf,.doc,.docx,.txt"
+                className="form-control"
+                required
+                onChange={e => setUploadDocFile(e.target.files?.[0] || null)}
+                style={{ padding: '6px 10px', fontSize: 12 }}
+              />
+              {uploadDocFile && (
+                <div style={{ fontSize: 11, color: '#059669', marginTop: 4, fontWeight: 600 }}>
+                  ✓ Seleccionado: {uploadDocFile.name}
+                </div>
+              )}
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div className="form-group">
+                <label className="form-label">Cantidad de Preguntas</label>
+                <select className="form-control" value={uploadDocCantidad} onChange={e => setUploadDocCantidad(Number(e.target.value))}>
+                  <option value={5}>5 preguntas</option>
+                  <option value={8}>8 preguntas</option>
+                  <option value={10}>10 preguntas</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Dificultad</label>
+                <select className="form-control" value={uploadDocDificultad} onChange={e => setUploadDocDificultad(e.target.value)}>
+                  <option value="BASICO">Básico</option>
+                  <option value="INTERMEDIO">Intermedio</option>
+                  <option value="AVANZADO">Avanzado</option>
+                </select>
+              </div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
+              <button type="button" className="btn btn-secondary" onClick={() => setUploadDocTema(null)}>Cancelar</button>
+              <button type="submit" className="btn btn-primary" disabled={uploadingDoc || !uploadDocFile} style={{ background: '#4338CA' }}>
+                <Sparkles size={14} /> {uploadingDoc ? 'Procesando documento...' : 'Generar Cuestionario desde Doc'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/*  TEACHER PREVIEW QUIZ MODAL  */}
+      {previewPractica && (
+        <Modal
+          open={true}
+          onClose={() => setPreviewPractica(null)}
+          title={previewPractica.data?.titulo || `Vista Previa: ${previewPractica.tema?.titulo}`}
+        >
+          {previewPractica.loading ? (
+            <Loading text="Cargando cuestionario generado..." />
+          ) : previewPractica.error ? (
+            <Alert type="error">{previewPractica.error}</Alert>
+          ) : previewPractica.data ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxHeight: '65vh', overflowY: 'auto', paddingRight: 4 }}>
+              <div style={{
+                display: 'flex', flexWrap: 'wrap', gap: 8, padding: '8px 12px',
+                background: '#F8FAFC', borderRadius: 8, border: '1px solid #E2E8F0', fontSize: 12
+              }}>
+                <span style={{ fontWeight: 700, color: '#3730A3' }}>{previewPractica.data.total_preguntas} preguntas</span>
+                <span>·</span>
+                <span>Dificultad: <strong>{previewPractica.data.dificultad}</strong></span>
+                <span>·</span>
+                <span>Motor: <strong>{previewPractica.data.motor_ia}</strong></span>
+              </div>
+              {(previewPractica.data.preguntas || []).map((q, idx) => (
+                <div key={q.id || idx} style={{ border: '1px solid #E2E8F0', borderRadius: 8, padding: 12, background: '#FFFFFF' }}>
+                  <div style={{ fontWeight: 700, fontSize: 13, color: '#0F172A', marginBottom: 8 }}>
+                    {idx + 1}. {q.pregunta}
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 8 }}>
+                    {(q.opciones || []).map((op, oi) => {
+                      const isCorrect = op === q.respuesta_correcta;
+                      return (
+                        <div key={oi} style={{
+                          fontSize: 12, padding: '5px 8px', borderRadius: 6,
+                          background: isCorrect ? '#ECFDF5' : '#F8FAFC',
+                          border: `1px solid ${isCorrect ? '#6EE7B7' : '#E2E8F0'}`,
+                          color: isCorrect ? '#065F46' : '#334155',
+                          fontWeight: isCorrect ? 700 : 400
+                        }}>
+                          {isCorrect ? '✓ ' : '• '} {op}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {q.explicacion && (
+                    <div style={{ fontSize: 11.5, color: '#475569', background: '#EFF6FF', padding: '6px 8px', borderRadius: 6 }}>
+                      <strong>Explicación:</strong> {q.explicacion}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </Modal>
       )}
       </div>
     </div>

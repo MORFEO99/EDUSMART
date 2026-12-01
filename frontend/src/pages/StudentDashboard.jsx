@@ -418,24 +418,56 @@ export default function StudentDashboard({ user, onNavigate }) {
                     </div>
 
                     {/* Botón de acción contextual */}
-                    <div style={{ flexShrink: 0 }}>
-                      {n.tarea_id ? (
-                        <button
-                          className="btn btn-primary btn-sm"
-                          style={{ fontSize: 12, padding: '6px 12px', whiteSpace: 'nowrap' }}
-                          onClick={() => onNavigate('tareas', { taskId: n.tarea_id })}
-                        >
-                          {conf.actionLabel}
-                        </button>
-                      ) : n.espacio_id ? (
-                        <button
-                          className="btn btn-secondary btn-sm"
-                          style={{ fontSize: 12, padding: '6px 12px', whiteSpace: 'nowrap' }}
-                          onClick={() => onNavigate('espacio_detail', { espacioId: n.espacio_id })}
-                        >
-                          Ver espacio
-                        </button>
-                      ) : null}
+                    <div style={{ flexShrink: 0, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {(() => {
+                        const msgLower = (n.mensaje || '').toLowerCase();
+                        const esEvalIA = msgLower.includes('evaluación con ia') || msgLower.includes('evaluaciones ia') || msgLower.includes('simulador de examen');
+                        if (n.tarea_id) {
+                          return (
+                            <button
+                              className="btn btn-primary btn-sm"
+                              style={{ fontSize: 12, padding: '6px 12px', whiteSpace: 'nowrap' }}
+                              onClick={() => onNavigate('tareas', { taskId: n.tarea_id })}
+                            >
+                              {conf.actionLabel}
+                            </button>
+                          );
+                        }
+                        if (esEvalIA) {
+                          return (
+                            <>
+                              <button
+                                className="btn btn-primary btn-sm"
+                                style={{ fontSize: 12, padding: '6px 12px', whiteSpace: 'nowrap', background: '#4338CA' }}
+                                onClick={() => onNavigate('evaluaciones-ia')}
+                              >
+                                Ir a Evaluaciones IA
+                              </button>
+                              {n.espacio_id && (
+                                <button
+                                  className="btn btn-secondary btn-sm"
+                                  style={{ fontSize: 12, padding: '6px 10px', whiteSpace: 'nowrap' }}
+                                  onClick={() => onNavigate('espacio_detail', { espacioId: n.espacio_id })}
+                                >
+                                  Ver espacio
+                                </button>
+                              )}
+                            </>
+                          );
+                        }
+                        if (n.espacio_id) {
+                          return (
+                            <button
+                              className="btn btn-secondary btn-sm"
+                              style={{ fontSize: 12, padding: '6px 12px', whiteSpace: 'nowrap' }}
+                              onClick={() => onNavigate('espacio_detail', { espacioId: n.espacio_id })}
+                            >
+                              Ver espacio
+                            </button>
+                          );
+                        }
+                        return null;
+                      })()}
                     </div>
                   </div>
                 );

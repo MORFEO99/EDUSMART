@@ -3,7 +3,7 @@ import {
   ArrowLeft, BookOpen, ClipboardList, Users, Award,
   CheckCircle, AlertCircle, ChevronDown, ChevronRight,
   Calendar, FileText, Eye, EyeOff, BarChart2, Plus, X,
-  Upload, Send, Check, Target, Sparkles, MessageSquare, Calculator
+  Upload, Send, Check, Target, Sparkles, MessageSquare, Calculator, Play, AlertTriangle
 } from 'lucide-react';
 import { Loading, EmptyState, Modal } from '../components';
 import { getNoteColor } from '../utils';
@@ -11,8 +11,9 @@ import { GradeSubmissionModal } from './TeacherViews';
 import { SubmitTaskForm } from './MyTasks';
 import SendReportModal from '../components/SendReportModal';
 import MuroMateria from '../components/MuroMateria';
+import ExamSimulatorRunner from '../components/ExamSimulatorRunner';
 
-import apiFetch, { recursosAPI, topicTrackerAPI } from '../api';
+import apiFetch, { recursosAPI, topicTrackerAPI, aiPracticeAPI } from '../api';
 
 function getBadgeStyle(estado, vencida) {
   if (estado === 'CALIFICADO' || estado === 'CALIFICADA') return { background: '#DCFCE7', color: '#166534' };
@@ -312,11 +313,19 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
   const [submitTarea, setSubmitTarea] = useState(null);  // tarea to submit for student
   const [reportStudent, setReportStudent] = useState(null);
   const [showAddTema, setShowAddTema] = useState(false);
-  const [formTema, setFormTema] = useState({ titulo: '', unidad: '', descripcion: '', estado: 'COMPLETADO' });
+  const [formTema, setFormTema] = useState({ titulo: '', unidad: '', descripcion: '', estado: 'COMPLETADO', auto_generar_ia: true });
   const [archivoTema, setArchivoTema] = useState(null);
   const [showAddRecurso, setShowAddRecurso] = useState(false);
   const [formRecurso, setFormRecurso] = useState({ titulo: '', descripcion: '', enlace_url: '', tipo: 'PDF', terminado: true });
   const [archivoRecurso, setArchivoRecurso] = useState(null);
+  const [practicaActiva, setPracticaActiva] = useState(null);
+  const [generandoTemaId, setGenerandoTemaId] = useState(null);
+  const [contentToast, setContentToast] = useState(null);
+
+  const showToastBanner = (text, type = 'success', ms = 8000) => {
+    setContentToast({ text, type });
+    if (ms > 0) setTimeout(() => setContentToast(null), ms);
+  };
 
   const loadData = async () => {
     setLoading(true);
@@ -332,6 +341,7 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
           tareas: Array.isArray(tareasRes) ? tareasRes : [],
           estudiantes: [],
           temas_avance: espInfo?.temas_avance || [],
+          practicas_espacio: espInfo?.practicas_espacio || [],
           recursos: espInfo?.recursos || []
         });
       } else {
@@ -343,6 +353,7 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
           ...res,
           espacio: espInfo?.espacio ? { ...res.espacio, ...espInfo.espacio } : res.espacio,
           temas_avance: espInfo?.temas_avance || [],
+          practicas_espacio: espInfo?.practicas_espacio || [],
           recursos: espInfo?.recursos || []
         });
       }
@@ -383,6 +394,7 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
   const tareas = data?.tareas || [];
   const estudiantes = data?.estudiantes || [];
   const temasAvance = data?.temas_avance || [];
+  const practicasEspacio = data?.practicas_espacio || [];
   const recursos = data?.recursos || [];
   const totalEntregas = tareas.reduce((acc, t) => acc + (t.total_entregas || (t.mi_entrega ? 1 : 0) || 0), 0);
   const pendientesCalificar = tareas.reduce((acc, t) => acc + (Array.isArray(t.entregas) ? t.entregas.filter(e => !e?.calificacion).length : 0), 0);
@@ -510,6 +522,66 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
       {/* ── Contenidos y Temas Avanzados ── */}
       {activeTab === 'contenidos' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          {contentToast && (
+            <div style={{
+              background: contentToast.type === 'warning' ? '#FFFBEB' : contentToast.type === 'error' ? '#FEF2F2' : '#ECFDF5',
+              border: `1px solid ${contentToast.type === 'warning' ? '#FDE68A' : contentToast.type === 'error' ? '#FECACA' : '#A7F3D0'}`,
+              color: contentToast.type === 'warning' ? '#92400E' : contentToast.type === 'error' ? '#991B1B' : '#065F46',
+              borderRadius: 10, padding: '12px 16px', fontSize: 13, fontWeight: 600,
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10
+            }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {contentToast.type === 'warning' ? <AlertTriangle size={16} /> : <Sparkles size={16} />}
+                {contentToast.text}
+              </span>
+              <button onClick={() => setContentToast(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit' }}>
+                <X size={14} />
+              </button>
+            </div>
+          )}
+
+          {/* Cuestionarios IA disponibles en esta Materia (para el estudiante) */}
+          {isEstudiante && practicasEspacio.length > 0 && (
+            <div style={{ background: 'linear-gradient(135deg, #EEF2FF, #F5F3FF)', border: '1px solid #C7D2FE', borderRadius: 10, padding: 18 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+                <div>
+                  <h3 style={{ fontSize: 15, fontWeight: 800, color: '#312E81', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Sparkles size={16} color="#4F46E5" /> Cuestionarios y Simuladores IA Disponibles
+                  </h3>
+                  <p style={{ fontSize: 12, color: '#4338CA', margin: '2px 0 0' }}>
+                    Resuelve las evaluaciones generadas por tu docente a partir de los documentos subidos
+                  </p>
+                </div>
+                <span style={{ fontSize: 11, fontWeight: 700, background: '#4F46E5', color: '#FFFFFF', padding: '4px 10px', borderRadius: 12 }}>
+                  {practicasEspacio.length} {practicasEspacio.length === 1 ? 'cuestionario' : 'cuestionarios'}
+                </span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 10 }}>
+                {practicasEspacio.map(pr => (
+                  <div key={pr.id} style={{
+                    background: '#FFFFFF', border: '1px solid #C7D2FE', borderRadius: 8, padding: '12px 14px',
+                    display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 10
+                  }}>
+                    <div>
+                      <div style={{ fontSize: 13.5, fontWeight: 800, color: '#1E1B4B' }}>{pr.titulo}</div>
+                      <div style={{ fontSize: 11.5, color: '#64748B', marginTop: 3 }}>
+                        Tema: <strong>{pr.tema_titulo}</strong> · {pr.total_preguntas} preguntas
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => setPracticaActiva(pr.id)}
+                      style={{ background: '#4F46E5', justifyContent: 'center', fontWeight: 700 }}
+                    >
+                      <Play size={12} fill="#FFFFFF" /> Resolver Cuestionario IA
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Sección 1: Temas Avanzados por el Docente */}
           <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: 10, padding: 18 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
@@ -604,16 +676,70 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
                         </p>
                       )}
 
-                      {(tema.fecha_inicio || tema.fecha_fin) && (
-                        <div style={{ fontSize: 11, color: '#64748B', marginTop: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <Calendar size={11} />
-                          <span>
-                            {tema.fecha_inicio ? `Inicio: ${tema.fecha_inicio}` : ''}
-                            {tema.fecha_inicio && tema.fecha_fin ? ' · ' : ''}
-                            {tema.fecha_fin ? `Finalizado: ${tema.fecha_fin}` : ''}
-                          </span>
+                      <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          {tema.tiene_documento && (
+                            <span style={{
+                              fontSize: 11, fontWeight: 600, background: '#EFF6FF', color: '#1D4ED8',
+                              padding: '3px 8px', borderRadius: 6, display: 'inline-flex', alignItems: 'center', gap: 4
+                            }}>
+                              <FileText size={11} /> Documento analizado
+                            </span>
+                          )}
+                          {(tema.fecha_inicio || tema.fecha_fin) && (
+                            <span style={{ fontSize: 11, color: '#64748B', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                              <Calendar size={11} />
+                              {tema.fecha_inicio ? `Inicio: ${tema.fecha_inicio}` : ''}
+                              {tema.fecha_inicio && tema.fecha_fin ? ' · ' : ''}
+                              {tema.fecha_fin ? `Finalizado: ${tema.fecha_fin}` : ''}
+                            </span>
+                          )}
                         </div>
-                      )}
+
+                        {isEstudiante && tema.tiene_practica && tema.practica_id && (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => setPracticaActiva(tema.practica_id)}
+                            style={{ background: '#4F46E5', fontSize: 11.5, padding: '5px 12px', fontWeight: 700 }}
+                          >
+                            <Play size={11} fill="#FFFFFF" /> Rendir Cuestionario IA ({tema.practica_total_preguntas || 5} preg.)
+                          </button>
+                        )}
+
+                        {!isEstudiante && tema.tiene_practica && (
+                          <span style={{
+                            fontSize: 11, fontWeight: 700, background: '#ECFDF5', color: '#065F46',
+                            padding: '4px 10px', borderRadius: 8, border: '1px solid #A7F3D0',
+                            display: 'inline-flex', alignItems: 'center', gap: 5
+                          }}>
+                            <Sparkles size={11} color="#059669" /> Cuestionario IA publicado ({tema.practica_total_preguntas || 5} preg.)
+                          </span>
+                        )}
+
+                        {!isEstudiante && !tema.tiene_practica && (
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            disabled={generandoTemaId === tema.id}
+                            onClick={async () => {
+                              setGenerandoTemaId(tema.id);
+                              try {
+                                const res = await aiPracticeAPI.generarPracticaTema(tema.id, { cantidad: 5, dificultad: 'INTERMEDIO' });
+                                showToastBanner(`✨ Cuestionario IA generado para "${tema.titulo}" (${res.total_preguntas} preguntas).`);
+                                loadData();
+                              } catch (err) {
+                                showToastBanner(err.message || 'No se pudo generar el cuestionario IA.', 'error');
+                              } finally {
+                                setGenerandoTemaId(null);
+                              }
+                            }}
+                            style={{ fontSize: 11, borderColor: '#C7D2FE', color: '#4338CA' }}
+                          >
+                            <Sparkles size={11} /> {generandoTemaId === tema.id ? 'Generando...' : 'Generar Cuestionario IA'}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -1048,22 +1174,34 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
           <form onSubmit={async (e) => {
             e.preventDefault();
             if (!formTema.titulo.trim() || !espacio?.materia_id) return;
-            let payload = { ...formTema, auto_generar_ia: formTema.estado === 'COMPLETADO' };
-            if (archivoTema) {
-              const fd = new FormData();
-              fd.append('titulo', formTema.titulo);
-              fd.append('unidad', formTema.unidad);
-              fd.append('descripcion', formTema.descripcion);
-              fd.append('estado', formTema.estado);
-              fd.append('auto_generar_ia', formTema.estado === 'COMPLETADO' ? 'true' : 'false');
-              fd.append('archivo', archivoTema);
-              payload = fd;
+            try {
+              const autoGen = formTema.auto_generar_ia ?? (formTema.estado === 'COMPLETADO' || !!archivoTema);
+              let payload = { ...formTema, auto_generar_ia: autoGen };
+              if (archivoTema) {
+                const fd = new FormData();
+                fd.append('titulo', formTema.titulo);
+                fd.append('unidad', formTema.unidad);
+                fd.append('descripcion', formTema.descripcion);
+                fd.append('estado', formTema.estado);
+                fd.append('auto_generar_ia', autoGen ? 'true' : 'false');
+                fd.append('archivo', archivoTema);
+                payload = fd;
+              }
+              const created = await topicTrackerAPI.crearTema(espacio.materia_id, payload);
+              setShowAddTema(false);
+              setFormTema({ titulo: '', unidad: '', descripcion: '', estado: 'COMPLETADO', auto_generar_ia: true });
+              setArchivoTema(null);
+              if (created?.archivo_sin_texto) {
+                showToastBanner(`⚠ Tema "${created.titulo}" guardado, pero el archivo no tuvo texto legible (.doc antiguo o PDF escaneado). Usa .docx, PDF con texto o .txt.`, 'warning');
+              } else if (created?.tiene_practica) {
+                showToastBanner(`✨ Tema "${created.titulo}" guardado y cuestionario IA publicado (${created.practica_total_preguntas || 5} preguntas) para ${created.total_estudiantes ?? 0} estudiantes.`);
+              } else {
+                showToastBanner(`✓ Tema "${created?.titulo || formTema.titulo}" guardado.`);
+              }
+              loadData();
+            } catch (err) {
+              showToastBanner(err.message || 'Error guardando tema.', 'error');
             }
-            await topicTrackerAPI.crearTema(espacio.materia_id, payload);
-            setShowAddTema(false);
-            setFormTema({ titulo: '', unidad: '', descripcion: '', estado: 'COMPLETADO' });
-            setArchivoTema(null);
-            loadData();
           }}>
             <div className="form-group">
               <label className="form-label">Unidad / Bloque</label>
@@ -1074,8 +1212,23 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
               <input className="form-control" placeholder="Ej: Leyes de Newton y Fricción" value={formTema.titulo} onChange={e => setFormTema(p => ({ ...p, titulo: e.target.value }))} required />
             </div>
             <div className="form-group">
-              <label className="form-label">Documento del Tema (Word o PDF)</label>
-              <input type="file" accept=".pdf,.doc,.docx,.txt" className="form-control" onChange={e => setArchivoTema(e.target.files?.[0] || null)} style={{ padding: '6px 10px', fontSize: 12 }} />
+              <label className="form-label">Documento del Tema (Word .docx, PDF o TXT)</label>
+              <input
+                type="file"
+                accept=".pdf,.doc,.docx,.txt"
+                className="form-control"
+                onChange={e => {
+                  const f = e.target.files?.[0] || null;
+                  setArchivoTema(f);
+                  if (f) setFormTema(p => ({ ...p, auto_generar_ia: true }));
+                }}
+                style={{ padding: '6px 10px', fontSize: 12 }}
+              />
+              {archivoTema && (
+                <div style={{ fontSize: 11, color: '#059669', marginTop: 4, fontWeight: 600 }}>
+                  ✓ Archivo listo: {archivoTema.name}
+                </div>
+              )}
             </div>
             <div className="form-group">
               <label className="form-label">Descripción / Resumen</label>
@@ -1083,12 +1236,20 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
             </div>
             <div className="form-group">
               <label className="form-label">Estado</label>
-              <select className="form-control" value={formTema.estado} onChange={e => setFormTema(p => ({ ...p, estado: e.target.value }))}>
+              <select className="form-control" value={formTema.estado} onChange={e => setFormTema(p => ({ ...p, estado: e.target.value, auto_generar_ia: e.target.value === 'COMPLETADO' ? true : p.auto_generar_ia }))}>
                 <option value="COMPLETADO">Terminado (Generar Evaluación IA automáticamente)</option>
                 <option value="EN_PROGRESO">En Progreso</option>
                 <option value="PENDIENTE">Pendiente</option>
               </select>
             </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 600, color: '#1E3A8A', cursor: 'pointer', marginBottom: 8 }}>
+              <input
+                type="checkbox"
+                checked={!!formTema.auto_generar_ia}
+                onChange={e => setFormTema(p => ({ ...p, auto_generar_ia: e.target.checked }))}
+              />
+              Generar y publicar cuestionario IA automáticamente para los estudiantes
+            </label>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
               <button type="button" className="btn btn-secondary" onClick={() => setShowAddTema(false)}>Cancelar</button>
               <button type="submit" className="btn btn-primary" style={{ background: '#1E3A8A' }}>Guardar Tema</button>
@@ -1103,22 +1264,33 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
           <form onSubmit={async (e) => {
             e.preventDefault();
             if (!formRecurso.titulo.trim()) return;
-            let payload = formRecurso;
-            if (archivoRecurso) {
-              const fd = new FormData();
-              fd.append('titulo', formRecurso.titulo);
-              fd.append('descripcion', formRecurso.descripcion);
-              fd.append('enlace_url', formRecurso.enlace_url);
-              fd.append('tipo', formRecurso.tipo);
-              fd.append('terminado', formRecurso.terminado ? 'true' : 'false');
-              fd.append('archivo', archivoRecurso);
-              payload = fd;
+            try {
+              let payload = formRecurso;
+              if (archivoRecurso) {
+                const fd = new FormData();
+                fd.append('titulo', formRecurso.titulo);
+                fd.append('descripcion', formRecurso.descripcion);
+                fd.append('enlace_url', formRecurso.enlace_url);
+                fd.append('tipo', formRecurso.tipo);
+                fd.append('terminado', formRecurso.terminado ? 'true' : 'false');
+                fd.append('archivo', archivoRecurso);
+                payload = fd;
+              }
+              const res = await recursosAPI.create(espacioId, payload);
+              setShowAddRecurso(false);
+              setFormRecurso({ titulo: '', descripcion: '', enlace_url: '', tipo: 'PDF', terminado: true });
+              setArchivoRecurso(null);
+              if (res?.archivo_sin_texto) {
+                showToastBanner(`⚠ Contenido subido, pero no se pudo extraer texto legible del archivo (.doc antiguo o PDF escaneado). Usa .docx o PDF con texto para mejores preguntas.`, 'warning');
+              } else if (res?.practica_generada) {
+                showToastBanner(`✨ Contenido publicado (${res.documento_chars || 0} caracteres leídos) y cuestionario IA generado con ${res.practica_total_preguntas || 5} preguntas para ${res.total_estudiantes ?? 0} estudiantes.`);
+              } else {
+                showToastBanner(`✓ Contenido "${res?.titulo || formRecurso.titulo}" publicado en el aula.`);
+              }
+              loadData();
+            } catch (err) {
+              showToastBanner(err.message || 'Error publicando contenido.', 'error');
             }
-            await recursosAPI.create(espacioId, payload);
-            setShowAddRecurso(false);
-            setFormRecurso({ titulo: '', descripcion: '', enlace_url: '', tipo: 'PDF', terminado: true });
-            setArchivoRecurso(null);
-            loadData();
           }}>
             <div className="form-group">
               <label className="form-label">Título del Contenido <span className="required">*</span></label>
@@ -1155,6 +1327,20 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
             </div>
           </form>
         </Modal>
+      )}
+
+      {/* Student: Simulador de Cuestionario IA dentro del Espacio */}
+      {practicaActiva && (
+        <ExamSimulatorRunner
+          practicaId={practicaActiva}
+          onClose={() => {
+            setPracticaActiva(null);
+            loadData();
+          }}
+          onCompleted={(res) => {
+            showToastBanner(`¡Cuestionario IA completado con nota de ${res?.puntaje ?? 0}/100!`);
+          }}
+        />
       )}
     </div>
   );

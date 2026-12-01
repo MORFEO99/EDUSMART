@@ -2336,62 +2336,116 @@ def api_planilla_lote(request):
 # GESTOR DE AVANCE DE TEMAS — ENDPOINTS
 # ==============================================================================
 
-def _auto_generar_evaluacion_ia(tema, docente, espacio=None):
+def _notificar_estudiantes_evaluacion_ia(tema, espacio=None):
+    """Notifica a los estudiantes del curso/espacio sobre una evaluación IA publicada."""
+    from .models import EstudianteCurso, Notificacion, Espacio, MiembroEspacio
+
+    esp_id = espacio.id if espacio else None
+    esp_qs = Espacio.objects.filter(materia=tema.materia)
+    if not esp_id:
+        esp_obj = esp_qs.first()
+        esp_id = esp_obj.id if esp_obj else None
+
+    uids = set()
+    if tema.materia.curso_id:
+        uids.update(
+            EstudianteCurso.objects.filter(curso_id=tema.materia.curso_id)
+            .exclude(estado='RETIRADO')
+            .values_list('estudiante__usuario_id', flat=True)
+        )
+    if esp_qs.exists():
+        uids.update(
+            MiembroEspacio.objects.filter(espacio__in=esp_qs)
+            .values_list('estudiante__usuario_id', flat=True)
+        )
+
+    for uid in uids:
+        if not uid:
+            continue
+        try:
+            Notificacion.objects.create(
+                usuario_id=uid,
+                mensaje=f"✨ Nueva evaluación con IA publicada en {tema.materia.nombre}: '{tema.titulo}'. Ya disponible en tus Evaluaciones IA.",
+                tipo='AVISO_NUEVO',
+                espacio_id=esp_id,
+                leida=False
+            )
+        except Exception:
+            pass
+    return len(uids)
+
+
+def _auto_generar_evaluacion_ia(tema, docente, espacio=None, force_regenerate=False, contenido_extra=''):
     """
     Genera y publica automáticamente una evaluación/cuestionario con IA (PracticaTema)
     para el tema o contenido subido por el docente y notifica a los estudiantes del curso.
     """
-    from .models import PracticaTema, EstudianteCurso, Notificacion, Espacio
+    from .models import PracticaTema
     from .ai_practice_service import generate_exam_practice
 
     practica = PracticaTema.objects.filter(tema=tema).first()
-    if not practica:
+    if not practica or force_regenerate or not (practica.preguntas or []):
+        partes_contenido = [
+            (tema.descripcion or '').strip(),
+            (tema.observaciones or '').strip(),
+            (contenido_extra or '').strip(),
+        ]
+        contenido_combinado = '\n\n'.join([p for p in partes_contenido if p])
         try:
             ai_data = generate_exam_practice(
                 materia_nombre=tema.materia.nombre,
                 tema_titulo=tema.titulo,
-                tema_descripcion=tema.descripcion,
+                tema_descripcion=contenido_combinado,
                 nivel_educativo=getattr(tema.materia.curso, 'nombre', ''),
                 cantidad=5,
                 dificultad='INTERMEDIO'
             )
-            practica = PracticaTema.objects.create(
-                tema=tema,
-                materia=tema.materia,
-                docente=docente,
-                titulo=ai_data.get('titulo', f"Evaluación IA: {tema.titulo}"),
-                descripcion=ai_data.get('descripcion', ''),
-                preguntas=ai_data.get('preguntas', []),
-                dificultad='INTERMEDIO',
-                tiempo_limite_minutos=ai_data.get('tiempo_limite_minutos', 15),
-                motor_ia=ai_data.get('motor_ia', 'EduSmart AI'),
-                activo=True
-            )
+            preguntas_gen = ai_data.get('preguntas', []) if isinstance(ai_data, dict) else []
+            if not preguntas_gen:
+                return None
+
+            if not practica:
+                practica = PracticaTema.objects.create(
+                    tema=tema,
+                    materia=tema.materia,
+                    docente=docente,
+                    titulo=ai_data.get('titulo', f"Evaluación IA: {tema.titulo}"),
+                    descripcion=ai_data.get('descripcion', ''),
+                    preguntas=preguntas_gen,
+                    dificultad='INTERMEDIO',
+                    tiempo_limite_minutos=ai_data.get('tiempo_limite_minutos', 15),
+                    motor_ia=ai_data.get('motor_ia', 'EduSmart AI'),
+                    activo=True
+                )
+            else:
+                practica.titulo = ai_data.get('titulo', practica.titulo)
+                practica.descripcion = ai_data.get('descripcion', practica.descripcion)
+                practica.preguntas = preguntas_gen
+                practica.tiempo_limite_minutos = ai_data.get('tiempo_limite_minutos', practica.tiempo_limite_minutos)
+                practica.motor_ia = ai_data.get('motor_ia', practica.motor_ia)
+                practica.activo = True
+                practica.save()
         except Exception as e:
             print(f"[Auto Practice] Error: {e}")
             return None
 
     if practica:
-        try:
-            esp_id = espacio.id if espacio else None
-            if not esp_id:
-                esp_obj = Espacio.objects.filter(materia=tema.materia).first()
-                esp_id = esp_obj.id if esp_obj else None
-            if tema.materia.curso:
-                uids = EstudianteCurso.objects.filter(
-                    curso=tema.materia.curso, estado='ACTIVO'
-                ).values_list('estudiante__usuario_id', flat=True)
-                for uid in uids:
-                    Notificacion.objects.create(
-                        usuario_id=uid,
-                        mensaje=f"✨ Nueva evaluación con IA publicada en {tema.materia.nombre}: '{tema.titulo}'. Ya disponible en tus Simuladores IA.",
-                        tipo='AVISO_NUEVO',
-                        espacio_id=esp_id,
-                        leida=False
-                    )
-        except Exception:
-            pass
+        _notificar_estudiantes_evaluacion_ia(tema, espacio=espacio)
     return practica
+
+
+def _contar_estudiantes_materia(materia):
+    ids = set()
+    if materia.curso_id:
+        ids.update(
+            EstudianteCurso.objects.filter(curso_id=materia.curso_id)
+            .exclude(estado='RETIRADO')
+            .values_list('estudiante_id', flat=True)
+        )
+    esp_ids = Espacio.objects.filter(materia=materia).values_list('id', flat=True)
+    if esp_ids:
+        ids.update(MiembroEspacio.objects.filter(espacio_id__in=esp_ids).values_list('estudiante_id', flat=True))
+    return len(ids)
 
 
 @api_view(['GET', 'POST'])
@@ -2399,7 +2453,7 @@ def _auto_generar_evaluacion_ia(tema, docente, espacio=None):
 def api_temas_avance(request, materia_id):
     """
     GET  /api/v2/materias/<materia_id>/temas/   -> list topics for a materia
-    POST /api/v2/materias/<materia_id>/temas/   -> create a new topic
+    POST /api/v2/materias/<materia_id>/temas/   -> create a new topic (or update with uploaded file)
     """
     try:
         docente = request.user.perfil_docente
@@ -2424,10 +2478,12 @@ def api_temas_avance(request, materia_id):
                 'fecha_inicio': t.fecha_inicio.isoformat() if t.fecha_inicio else None,
                 'fecha_fin': t.fecha_fin.isoformat() if t.fecha_fin else None,
                 'observaciones': t.observaciones,
+                'tiene_documento': bool((t.observaciones or '').strip()),
                 'fecha_creacion': t.fecha_creacion.isoformat(),
-                'tiene_practica': t.id in practicas_map,
+                'tiene_practica': bool(t.id in practicas_map and practicas_map[t.id].activo and (practicas_map[t.id].preguntas or [])),
                 'practica_id': practicas_map[t.id].id if t.id in practicas_map else None,
-                'practica_total_preguntas': len(practicas_map[t.id].preguntas) if t.id in practicas_map else 0,
+                'practica_total_preguntas': len(practicas_map[t.id].preguntas) if (t.id in practicas_map and practicas_map[t.id].preguntas) else 0,
+                'motor_ia': practicas_map[t.id].motor_ia if t.id in practicas_map else '',
             }
             for t in temas
         ]
@@ -2438,6 +2494,7 @@ def api_temas_avance(request, materia_id):
         porcentaje = round(completados / total * 100) if total > 0 else 0
         return Response({
             'temas': data,
+            'total_estudiantes': _contar_estudiantes_materia(materia),
             'stats': {
                 'total': total,
                 'completados': completados,
@@ -2450,11 +2507,13 @@ def api_temas_avance(request, materia_id):
     titulo = (request.data.get('titulo') or '').strip()
     if not titulo:
         return Response({'error': 'El titulo del tema es obligatorio.'}, status=400)
-    if TemaAvance.objects.filter(materia=materia, docente=docente, titulo__iexact=titulo).exists():
-        return Response({'error': 'Ya existe un tema con ese titulo en esta materia.'}, status=400)
+
+    archivo = request.FILES.get('archivo')
+    tema_existente = TemaAvance.objects.filter(materia=materia, docente=docente, titulo__iexact=titulo).first()
+    if tema_existente and not archivo:
+        return Response({'error': 'Ya existe un tema con ese titulo en esta materia. Sube un archivo para regenerar o usa "Regenerar".'}, status=400)
 
     descripcion = (request.data.get('descripcion') or '').strip()
-    archivo = request.FILES.get('archivo')
     texto_documento = ''
     if archivo:
         from .ai_practice_service import extract_text_from_uploaded_file
@@ -2468,49 +2527,70 @@ def api_temas_avance(request, materia_id):
     except (ValueError, TypeError):
         orden_val = 0
 
-    t = TemaAvance.objects.create(
-        materia=materia,
-        docente=docente,
-        titulo=titulo,
-        descripcion=descripcion,
-        unidad=request.data.get('unidad', ''),
-        orden=orden_val,
-        estado=estado_val,
-        fecha_inicio=request.data.get('fecha_inicio') or None,
-        fecha_fin=request.data.get('fecha_fin') or None,
-        observaciones=texto_documento[:2000] if texto_documento else request.data.get('observaciones', ''),
-    )
-
-    # Si se subió documento, enriquecer temporalmente la descripción para que la IA genere preguntas del PDF/Word
-    if texto_documento:
-        desc_original = t.descripcion
-        t.descripcion = f"{desc_original}\n\nContenido del documento ({archivo.name}):\n{texto_documento}".strip()
+    if tema_existente:
+        t = tema_existente
+        if descripcion:
+            t.descripcion = descripcion
+        if request.data.get('unidad'):
+            t.unidad = request.data.get('unidad', t.unidad)
+        if estado_val:
+            t.estado = estado_val
+        if texto_documento:
+            t.observaciones = texto_documento[:8000]
+        t.save()
+    else:
+        t = TemaAvance.objects.create(
+            materia=materia,
+            docente=docente,
+            titulo=titulo,
+            descripcion=descripcion,
+            unidad=request.data.get('unidad', ''),
+            orden=orden_val,
+            estado=estado_val,
+            fecha_inicio=request.data.get('fecha_inicio') or None,
+            fecha_fin=request.data.get('fecha_fin') or None,
+            observaciones=texto_documento[:8000] if texto_documento else (request.data.get('observaciones', '') or '')[:8000],
+        )
 
     auto_raw = request.data.get('auto_generar_ia', True)
     auto_ia = str(auto_raw).lower() not in ('false', '0', 'no')
-    practica = _auto_generar_evaluacion_ia(t, docente) if (estado_val == 'COMPLETADO' or auto_ia) else None
+    debe_generar = (estado_val == 'COMPLETADO') or auto_ia or bool(archivo)
+    practica = (
+        _auto_generar_evaluacion_ia(
+            t,
+            docente,
+            force_regenerate=bool(archivo),
+            contenido_extra=f"Contenido del documento ({archivo.name}):\n{texto_documento}" if (archivo and texto_documento) else ''
+        )
+        if debe_generar else None
+    )
 
-    if texto_documento:
-        t.descripcion = desc_original
-
+    total_est = _contar_estudiantes_materia(materia)
     return Response({
         'id': t.id, 'titulo': t.titulo, 'estado': t.estado, 'unidad': t.unidad,
         'orden': t.orden, 'descripcion': t.descripcion,
         'fecha_inicio': t.fecha_inicio.isoformat() if t.fecha_inicio else None,
         'fecha_fin': t.fecha_fin.isoformat() if t.fecha_fin else None,
         'observaciones': t.observaciones,
+        'tiene_documento': bool((t.observaciones or '').strip()),
+        'documento_extraido': bool(texto_documento),
+        'documento_chars': len(texto_documento),
+        'archivo_sin_texto': bool(archivo and not texto_documento),
         'fecha_creacion': t.fecha_creacion.isoformat(),
         'tiene_practica': bool(practica),
         'practica_id': practica.id if practica else None,
         'practica_titulo': practica.titulo if practica else None,
-    }, status=201)
+        'practica_total_preguntas': len(practica.preguntas) if (practica and practica.preguntas) else 0,
+        'motor_ia': practica.motor_ia if practica else '',
+        'total_estudiantes': total_est,
+    }, status=200 if tema_existente else 201)
 
 
 @api_view(['PATCH', 'DELETE'])
 @permission_classes([IsAuthenticated])
 def api_tema_avance_detail(request, materia_id, tema_id):
     """
-    PATCH  /api/v2/materias/<materia_id>/temas/<tema_id>/  -> update / toggle state
+    PATCH  /api/v2/materias/<materia_id>/temas/<tema_id>/  -> update / toggle state / attach doc
     DELETE /api/v2/materias/<materia_id>/temas/<tema_id>/  -> delete
     """
     try:
@@ -2524,20 +2604,34 @@ def api_tema_avance_detail(request, materia_id, tema_id):
         tema.delete()
         return Response({'ok': True})
 
+    archivo = request.FILES.get('archivo')
+    texto_documento = ''
+    if archivo:
+        from .ai_practice_service import extract_text_from_uploaded_file
+        texto_documento = extract_text_from_uploaded_file(archivo)
+
     for field in ['titulo', 'descripcion', 'unidad', 'orden', 'estado', 'fecha_inicio', 'fecha_fin', 'observaciones']:
         if field in request.data:
             val = request.data[field]
             if field in ('fecha_inicio', 'fecha_fin') and val == '':
                 val = None
             setattr(tema, field, val)
+
+    if texto_documento:
+        tema.observaciones = texto_documento[:8000]
+        if not tema.descripcion:
+            tema.descripcion = texto_documento[:450] + ('...' if len(texto_documento) > 450 else '')
+
     tema.save()
 
-    # Si el tema fue marcado como COMPLETADO, generar automáticamente simulador de examen con IA si aún no existe
-    practica_id = None
-    if tema.estado == 'COMPLETADO':
-        practica = _auto_generar_evaluacion_ia(tema, docente)
-        if practica:
-            practica_id = practica.id
+    practica_obj = None
+    if tema.estado == 'COMPLETADO' or bool(archivo):
+        practica_obj = _auto_generar_evaluacion_ia(
+            tema,
+            docente,
+            force_regenerate=bool(archivo),
+            contenido_extra=f"Contenido del documento ({archivo.name}):\n{texto_documento}" if (archivo and texto_documento) else ''
+        )
 
     return Response({
         'id': tema.id, 'titulo': tema.titulo, 'descripcion': tema.descripcion,
@@ -2545,8 +2639,10 @@ def api_tema_avance_detail(request, materia_id, tema_id):
         'fecha_inicio': tema.fecha_inicio.isoformat() if tema.fecha_inicio else None,
         'fecha_fin': tema.fecha_fin.isoformat() if tema.fecha_fin else None,
         'observaciones': tema.observaciones,
-        'practica_id': practica_id,
-        'tiene_simulador_examen': practica_id is not None
+        'tiene_documento': bool((tema.observaciones or '').strip()),
+        'practica_id': practica_obj.id if practica_obj else None,
+        'practica_total_preguntas': len(practica_obj.preguntas) if (practica_obj and practica_obj.preguntas) else 0,
+        'tiene_simulador_examen': practica_obj is not None
     })
 
 
@@ -2556,7 +2652,7 @@ def api_materias_con_temas(request):
     """
     GET /api/v2/docente/materias-con-temas/
     Returns all materias the docente teaches organised by Colegio -> Curso,
-    each with their topic progress stats.
+    each with their topic progress stats and enrolled student count.
     """
     try:
         docente = request.user.perfil_docente
@@ -2590,6 +2686,8 @@ def api_materias_con_temas(request):
         result[ck]['cursos'][crk]['materias'].append({
             'materia_id': m.id,
             'materia_nombre': m.nombre,
+            'curso_nombre': f"{curso.grado} \"{curso.paralelo}\"",
+            'total_estudiantes': _contar_estudiantes_materia(m),
             'color': m.color,
             'stats': {
                 'total': total, 'completados': completados,
