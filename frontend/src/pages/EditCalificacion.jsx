@@ -73,7 +73,7 @@ export default function EditCalificacion() {
   }
 
   return (
-    <Modal open={true} onClose={() => navigate(-1)} title="Editar Calificación">
+    <Modal open={true} onClose={() => navigate(-1)} title="Modificar Calificación">
       <form onSubmit={handleSave}>
         {error && <Alert type="error" onClose={() => setError("")}>{error}</Alert>}
         <div className="form-group">
