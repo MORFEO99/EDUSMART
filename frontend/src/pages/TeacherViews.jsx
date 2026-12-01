@@ -2092,7 +2092,6 @@ export function TeacherSubmissionsView({ initialTaskId }) {
   const [viewsModalTask, setViewsModalTask] = useState(null);
   const [devolverEntrega, setDevolverEntrega] = useState(null);
   const [historyTarget, setHistoryTarget] = useState(null);
-  const [reopeningId, setReopeningId] = useState(null);
 
   // Jerarquia academica
   const [estructura, setEstructura] = useState([]);
@@ -2189,20 +2188,6 @@ export function TeacherSubmissionsView({ initialTaskId }) {
     setSelectedTareaId('TODAS');
     setFilter('todas');
     setSearch('');
-  };
-
-  const handleReabrirYRevisar = async (ent) => {
-    const eid = ent.entrega_id || ent.id;
-    setReopeningId(eid);
-    try {
-      await teacherAPI.reabrirEntrega(eid);
-      await loadSubmissions();
-      setGradingEntrega({ ...ent, estado: 'EN_REVISION' });
-    } catch (err) {
-      alert(err.message || 'No se pudo reabrir la entrega para revisión.');
-    } finally {
-      setReopeningId(null);
-    }
   };
 
   const isSubGraded = (s) => !!s.calificacion || (s.nota !== null && s.nota !== undefined) || s.estado === 'CALIFICADO';
@@ -2344,18 +2329,6 @@ export function TeacherSubmissionsView({ initialTaskId }) {
           <span style={{ fontWeight: 600, color: '#0F172A', background: '#F1F5F9', padding: '2px 10px', borderRadius: 4 }}>
             {filtered.length} entrega{filtered.length !== 1 ? 's' : ''}
           </span>
-          {(selectedColegioId !== 'TODOS' || selectedTareaId !== 'TODAS' || search) && (
-            <button
-              onClick={resetFilters}
-              style={{
-                fontSize: 11.5, color: '#2563EB', background: '#EFF6FF', border: '1px solid #BFDBFE',
-                padding: '3px 9px', borderRadius: 6, cursor: 'pointer', fontWeight: 600,
-                display: 'inline-flex', alignItems: 'center', gap: 4
-              }}
-            >
-              <RotateCcw size={11} /> Ver todo
-            </button>
-          )}
         </div>
       </div>
 
@@ -2599,7 +2572,7 @@ export function TeacherSubmissionsView({ initialTaskId }) {
                       <Eye size={13} /> Quien vio la tarea
                     </button>
 
-                    {ent.archivo_url ? (
+                    {ent.archivo_url && (
                       <a
                         href={ent.archivo_url}
                         target="_blank"
@@ -2610,55 +2583,28 @@ export function TeacherSubmissionsView({ initialTaskId }) {
                       >
                         <Download size={13} /> Ver archivo
                       </a>
-                    ) : (
-                      <button
-                        className="btn btn-outline btn-sm"
-                        style={{ fontSize: 12, padding: '5px 11px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                        onClick={() => alert(`Archivo de la entrega: ${ent.archivo_nombre || 'documento.pdf'}`)}
-                        title="Ver detalles del archivo"
-                      >
-                        <Download size={13} /> Archivo adjunto
-                      </button>
                     )}
                   </div>
 
                   {/* Botones principales de revision y calificacion */}
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     {isGraded && (
-                      <>
-                        <button
-                          className="btn btn-outline btn-sm"
-                          style={{
-                            fontSize: 12, padding: '5px 10px',
-                            borderColor: '#C7D2FE', color: '#4338CA', background: '#EEF2FF',
-                            display: 'inline-flex', alignItems: 'center', gap: 5
-                          }}
-                          onClick={() => setHistoryTarget({
-                            student: { id: ent.estudiante_id, nombre_completo: ent.estudiante_nombre },
-                            tareaId: ent.tarea_id,
-                            tareaTitulo: ent.tarea_titulo
-                          })}
-                          title="Ver historial de cambios de nota en esta tarea"
-                        >
-                          <History size={13} /> Historial
-                        </button>
-
-                        {ent.estado !== 'EN_REVISION' && (
-                          <button
-                            className="btn btn-outline btn-sm"
-                            disabled={reopeningId === (ent.entrega_id || ent.id)}
-                            style={{
-                              fontSize: 12, padding: '5px 10px',
-                              borderColor: '#BAE6FD', color: '#0369A1', background: '#F0F9FF',
-                              display: 'inline-flex', alignItems: 'center', gap: 5
-                            }}
-                            onClick={() => handleReabrirYRevisar(ent)}
-                            title="Volver a abrir esta tarea calificada para reevaluar y modificar su calificación"
-                          >
-                            <RefreshCw size={13} /> {reopeningId === (ent.entrega_id || ent.id) ? 'Abriendo...' : 'Volver a revisar'}
-                          </button>
-                        )}
-                      </>
+                      <button
+                        className="btn btn-outline btn-sm"
+                        style={{
+                          fontSize: 12, padding: '5px 10px',
+                          borderColor: '#C7D2FE', color: '#4338CA', background: '#EEF2FF',
+                          display: 'inline-flex', alignItems: 'center', gap: 5
+                        }}
+                        onClick={() => setHistoryTarget({
+                          student: { id: ent.estudiante_id, nombre_completo: ent.estudiante_nombre },
+                          tareaId: ent.tarea_id,
+                          tareaTitulo: ent.tarea_titulo
+                        })}
+                        title="Ver historial de cambios de nota en esta tarea"
+                      >
+                        <History size={13} /> Historial
+                      </button>
                     )}
 
                     <button
