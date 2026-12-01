@@ -3319,7 +3319,6 @@ export function TeacherGradebookView({ onNavigate, embedded = false, onOpenPlani
   const [estadoFiltro, setEstadoFiltro] = useState('todos'); // 'todos' | 'excelente' | 'aprobado' | 'riesgo' | 'sin_notas'
   const [ordenarPor, setOrdenarPor] = useState('nombre'); // 'nombre' | 'promedio_desc' | 'promedio_asc' | 'cumplimiento_asc'
   const [reportStudent, setReportStudent] = useState(null);
-  const [analisisStudent, setAnalisisStudent] = useState(null);
   const [gradesStudent, setGradesStudent] = useState(null);
   const [boletinStudent, setBoletinStudent] = useState(null);
   const [auditStudent, setAuditStudent] = useState(null);
@@ -3817,14 +3816,6 @@ export function TeacherGradebookView({ onNavigate, embedded = false, onOpenPlani
                               </button>
                               <button
                                 className="btn btn-outline btn-sm"
-                                style={{ height: 28, fontSize: 11, padding: '0 8px', display: 'inline-flex', alignItems: 'center', gap: 4, color: '#0284C7', borderColor: '#BAE6FD', background: '#F0F9FF', borderRadius: 6, fontWeight: 600 }}
-                                onClick={() => setAnalisisStudent(s)}
-                                title="Ver análisis numérico de tendencias, regresión e IREC"
-                              >
-                                <Calculator size={11} /> Analítica
-                              </button>
-                              <button
-                                className="btn btn-outline btn-sm"
                                 style={{ height: 28, fontSize: 11, padding: '0 8px', display: 'inline-flex', alignItems: 'center', gap: 4, borderRadius: 6, fontWeight: 600 }}
                                 onClick={() => setReportStudent(s)}
                                 title="Enviar reporte de desempeño académico"
@@ -3872,20 +3863,6 @@ export function TeacherGradebookView({ onNavigate, embedded = false, onOpenPlani
           <SendReportModal
             student={reportStudent}
             onClose={() => setReportStudent(null)}
-          />
-        </Modal>
-      )}
-
-      {/* Modal: Analítica Numérica del Estudiante */}
-      {analisisStudent && (
-        <Modal
-          open={true}
-          onClose={() => setAnalisisStudent(null)}
-          title={`📐 Analítica Numérica y Proyección — ${analisisStudent.nombre_completo}`}
-        >
-          <ModalAnaliticaEstudiante
-            student={analisisStudent}
-            onClose={() => setAnalisisStudent(null)}
           />
         </Modal>
       )}

@@ -60,7 +60,7 @@ function TeacherResultadosYNotasPage({ onNavigate, refreshKey, lastCreatedTask }
               color: subVista === 'boletines' ? '#FFFFFF' : '#475569'
             }}
           >
-            Boletines Trimestrales, Analítica y Auditoría
+            Boletines Trimestrales y Auditoría
           </button>
         </div>
       </div>
