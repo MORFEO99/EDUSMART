@@ -171,7 +171,7 @@ export function GradeSubmissionModal({ entrega, onClose, onSuccess }) {
         <button type="button" className="btn btn-secondary" onClick={onClose}>Cancelar</button>
         <button type="submit" className="btn btn-primary" disabled={loading} style={{ background: '#1E3A8A', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <Award size={14} />
-          {loading ? 'Guardando...' : (isEditing ? 'Guardar y Sincronizar Corrección' : 'Asignar Calificación')}
+          {loading ? 'Guardando...' : (isEditing ? 'Guardar y Sincronizar Corrección' : 'Guardar modificación') }
         </button>
       </div>
     </form>
@@ -523,7 +523,7 @@ export function TareaVistasModal({ tareaId, tareaTitulo, onClose, onGrading }) {
                                   onGrading?.(est);
                                 }}
                               >
-                                <Award size={12} /> {est.nota !== null ? 'Editar nota' : 'Calificar'}
+                                <Award size={12} /> {est.nota !== null ? 'Modificar nota' : 'Calificar'}
                               </button>
                               {est.estado_entrega === 'CALIFICADO' && (
                                 <button
@@ -2368,7 +2368,7 @@ export function TeacherSubmissionsView({ initialTaskId }) {
                       onClick={() => setGradingEntrega(ent)}
                     >
                       <Award size={14} />
-                      {isGraded ? 'Editar calificación' : 'Revisar y calificar'}
+                      {isGraded ? 'Modificar nota' : 'Revisar y calificar'}
                     </button>
                   </div>
                 </div>
