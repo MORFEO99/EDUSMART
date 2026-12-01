@@ -97,8 +97,9 @@ function getCellVisualStyle(cal, statusMark) {
 }
 
 // ── Modal: Crear Nueva Columna / Tarea en la Planilla ─────────
-function CreateColumnModal({ materiaActual, cursoActual, onClose, onCreated }) {
+function CreateColumnModal({ materiaActual, cursoActual, defaultTrimestre = null, onClose, onCreated }) {
   const [titulo, setTitulo] = useState('');
+  const [trimestre, setTrimestre] = useState(() => defaultTrimestre || getCurrentTrimestreStr());
   const [fechaLimite, setFechaLimite] = useState(getLocalDateStr);
   const [puntajeMaximo, setPuntajeMaximo] = useState('100');
   const [descripcion, setDescripcion] = useState('');
@@ -135,6 +136,7 @@ function CreateColumnModal({ materiaActual, cursoActual, onClose, onCreated }) {
         materia_id: materiaActual.materia_id,
         espacio_id: materiaActual.espacio_id,
         titulo: titulo.trim(),
+        trimestre,
         fecha_limite: fechaLimite,
         puntaje_maximo: parseInt(puntajeMaximo, 10) || 100,
         descripcion: descripcion.trim(),
@@ -163,6 +165,33 @@ function CreateColumnModal({ materiaActual, cursoActual, onClose, onCreated }) {
           {error}
         </div>
       )}
+
+      <div>
+        <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#1E293B', marginBottom: 6 }}>
+          Trimestre de registro *
+        </label>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+          {[
+            { id: '1', label: '1er Trimestre' },
+            { id: '2', label: '2do Trimestre' },
+            { id: '3', label: '3er Trimestre' },
+          ].map(t => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTrimestre(t.id)}
+              style={{
+                padding: '8px 10px', borderRadius: 7, fontSize: 12.5, fontWeight: 700, cursor: 'pointer',
+                background: trimestre === t.id ? '#1E3A8A' : '#F8FAFC',
+                color: trimestre === t.id ? '#FFFFFF' : '#475569',
+                border: trimestre === t.id ? '1.5px solid #1E3A8A' : '1px solid #CBD5E1',
+              }}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
 
       <div>
         <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
@@ -292,6 +321,7 @@ function CreateColumnModal({ materiaActual, cursoActual, onClose, onCreated }) {
 // ── Modal: Editar / Acciones en Lote / Eliminar Columna ──────
 function ColumnActionsModal({ tarea, estudiantes, onClose, onUpdated }) {
   const [titulo, setTitulo] = useState(tarea.titulo || '');
+  const [trimestre, setTrimestre] = useState(String(tarea.trimestre || getCurrentTrimestreStr()));
   const [fechaLimite, setFechaLimite] = useState(tarea.fecha_limite || getLocalDateStr());
   const [puntajeMaximo, setPuntajeMaximo] = useState(String(tarea.puntaje_maximo || 100));
   const [batchNota, setBatchNota] = useState('100');
@@ -322,6 +352,7 @@ function ColumnActionsModal({ tarea, estudiantes, onClose, onUpdated }) {
     try {
       const res = await planillaAPI.editarTarea(tarea.tarea_id, {
         titulo: titulo.trim(),
+        trimestre,
         fecha_limite: fechaLimite,
         puntaje_maximo: parseInt(puntajeMaximo, 10) || 100,
       });
@@ -425,7 +456,15 @@ function ColumnActionsModal({ tarea, estudiantes, onClose, onUpdated }) {
           <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#475569', marginBottom: 4 }}>Título</label>
           <input className="form-control" value={titulo} onChange={e => setTitulo(e.target.value)} />
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+          <div>
+            <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#475569', marginBottom: 4 }}>Trimestre</label>
+            <select className="form-control" value={trimestre} onChange={e => setTrimestre(e.target.value)}>
+              <option value="1">1er Trimestre</option>
+              <option value="2">2do Trimestre</option>
+              <option value="3">3er Trimestre</option>
+            </select>
+          </div>
           <div>
             <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#475569', marginBottom: 4 }}>Fecha</label>
             <input type="date" className="form-control" value={fechaLimite} onChange={e => setFechaLimite(e.target.value)} />
@@ -1788,6 +1827,11 @@ export default function ListaExcelDocente({ onNavigate, refreshKey = 0, lastCrea
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
                             <span style={{ fontSize: 10.5, fontWeight: 800, color: '#1E40AF', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                               <span>T{idx + 1} {t.fecha_limite_corta ? `· ${t.fecha_limite_corta}` : ''}</span>
+                              {t.trimestre && (
+                                <span style={{ background: '#E0E7FF', color: '#3730A3', fontSize: 9.5, padding: '1px 4px', borderRadius: 4, fontWeight: 800 }}>
+                                  {t.trimestre}T
+                                </span>
+                              )}
                               {isNewCol && (
                                 <span style={{ background: '#2563EB', color: '#FFFFFF', fontSize: 9, padding: '1px 4px', borderRadius: 4 }}>
                                   NUEVA
@@ -2170,6 +2214,7 @@ export default function ListaExcelDocente({ onNavigate, refreshKey = 0, lastCrea
           <CreateColumnModal
             materiaActual={materiaActual}
             cursoActual={cursoActual}
+            defaultTrimestre={trimestreFiltro !== 'todos' ? trimestreFiltro : getCurrentTrimestreStr()}
             onClose={() => setShowCreateColModal(false)}
             onCreated={async (res) => {
               setShowCreateColModal(false);

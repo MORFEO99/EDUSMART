@@ -592,5 +592,71 @@ class PlanillaExcelDocenteTestCase(TestCase):
             cell_ids = [c['tarea_id'] for c in est_row['calificaciones']]
             self.assertIn(new_id, cell_ids)
 
+    def test_create_and_edit_tasks_by_explicit_trimestre(self):
+        self.client.force_login(self.user_doc)
+
+        # 1. Crear columna en 1er Trimestre aunque la fecha sea diciembre
+        res_t1 = self.client.post(
+            '/api/v2/docente/planilla/tarea/',
+            {
+                'materia_id': self.materia.id,
+                'titulo': 'Práctica Trimestre 1',
+                'fecha_limite': '2026-12-01',
+                'trimestre': '1',
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(res_t1.status_code, 201)
+        self.assertEqual(res_t1.json()['tarea']['trimestre'], '1')
+        t1_id = res_t1.json()['tarea']['tarea_id']
+        espacio_id = res_t1.json()['espacio_id']
+
+        # 2. Crear tarea en 2do Trimestre vía /api/tareas/ también con fecha de diciembre
+        res_t2 = self.client.post(
+            '/api/tareas/',
+            {
+                'espacio_id': espacio_id,
+                'titulo': 'Examen Trimestre 2',
+                'fecha_limite': '2026-12-01T18:00',
+                'trimestre': '2',
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(res_t2.status_code, 201)
+        self.assertEqual(res_t2.json()['tarea']['trimestre'], '2')
+        t2_id = res_t2.json()['tarea']['id']
+
+        # 3. Calificar ambas para est1 y verificar separación exacta en boletines trimestrales
+        self.client.post(
+            '/api/v2/docente/planilla/celda/',
+            {'estudiante_id': self.est1.id, 'tarea_id': t1_id, 'accion': 'calificar', 'nota': 80},
+            content_type='application/json',
+        )
+        self.client.post(
+            '/api/v2/docente/planilla/celda/',
+            {'estudiante_id': self.est1.id, 'tarea_id': t2_id, 'accion': 'calificar', 'nota': 92},
+            content_type='application/json',
+        )
+
+        bol1 = self.client.get(f'/api/docente/boletines/?estudiante_id={self.est1.id}&trimestre=1').json()
+        bol2 = self.client.get(f'/api/docente/boletines/?estudiante_id={self.est1.id}&trimestre=2').json()
+        self.assertEqual(bol1['promedio_general'], 80.0)
+        self.assertEqual(bol2['promedio_general'], 92.0)
+
+        # 4. Reasignar tarea 2 al 3er Trimestre desde la planilla y confirmar recálculo
+        res_patch = self.client.patch(
+            f'/api/v2/docente/planilla/tarea/{t2_id}/',
+            {'trimestre': '3'},
+            content_type='application/json',
+        )
+        self.assertEqual(res_patch.status_code, 200)
+        self.assertEqual(res_patch.json()['tarea']['trimestre'], '3')
+
+        bol2_after = self.client.get(f'/api/docente/boletines/?estudiante_id={self.est1.id}&trimestre=2').json()
+        bol3_after = self.client.get(f'/api/docente/boletines/?estudiante_id={self.est1.id}&trimestre=3').json()
+        self.assertEqual(bol2_after['promedio_general'], 0.0)
+        self.assertEqual(bol3_after['promedio_general'], 92.0)
+
+
 
 

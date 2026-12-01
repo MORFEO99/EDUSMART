@@ -217,6 +217,7 @@ class TareaSerializer(serializers.ModelSerializer):
     retroalimentacion = serializers.SerializerMethodField()
     total_entregas = serializers.SerializerMethodField()
     estado_estudiante = serializers.SerializerMethodField()
+    trimestre = serializers.SerializerMethodField()
 
     class Meta:
         model = Tarea
@@ -227,9 +228,13 @@ class TareaSerializer(serializers.ModelSerializer):
             'entregadas', 'pendientes_calificacion', 'calificadas', 'total_alumnos',
             'docente', 'docente_nombre', 'titulo', 'descripcion',
             'indicaciones', 'puntaje_maximo', 'fecha_publicacion',
-            'fecha_limite', 'esta_vencida', 'estado', 'estado_estudiante', 'materiales',
+            'fecha_limite', 'trimestre', 'esta_vencida', 'estado', 'estado_estudiante', 'materiales',
             'mi_entrega', 'entrega', 'nota', 'retroalimentacion', 'total_entregas'
         ]
+
+    def get_trimestre(self, obj):
+        from .calculo_academico import determinar_trimestre
+        return determinar_trimestre(tarea=obj)
 
     def get_espacio_nombre(self, obj):
         return obj.espacio.nombre if obj.espacio else ''

@@ -43,6 +43,7 @@ from .serializers import (
 )
 from .calculo_academico import (
     determinar_trimestre,
+    coerce_trimestre,
     verificar_permiso_docente,
     calcular_resumen_academico_estudiante,
     recalcular_todo_estudiante,
@@ -109,7 +110,7 @@ def api_editar_calificacion(request, calificacion_id):
         es_edicion=True,
     )
 
-    trim_actual = determinar_trimestre(cal.entrega.tarea.fecha_limite or cal.entrega.tarea.fecha_publicacion)
+    trim_actual = determinar_trimestre(tarea=cal.entrega.tarea)
     resumen = calcular_resumen_academico_estudiante(cal.entrega.estudiante, trimestre=trim_actual)
     mat_item = next((m for m in resumen['materias'] if m['espacio_id'] == cal.entrega.tarea.espacio_id), None)
 
@@ -680,7 +681,7 @@ def api_actualizar_nota_tarea(request, tarea_id):
         notify=True,
     )
 
-    trim_actual = determinar_trimestre(tarea.fecha_limite or tarea.fecha_publicacion)
+    trim_actual = determinar_trimestre(tarea=tarea)
     resumen = calcular_resumen_academico_estudiante(entrega.estudiante, trimestre=trim_actual)
     mat_item = next((m for m in resumen['materias'] if m['espacio_id'] == tarea.espacio_id), None)
 
@@ -786,6 +787,7 @@ def api_tareas(request):
             return Response({'error': err_msg}, status=status.HTTP_403_FORBIDDEN)
 
         fecha_pub = min(timezone.now(), fecha_limite - timedelta(minutes=1))
+        trimestre = coerce_trimestre(data.get('trimestre')) or determinar_trimestre(fecha_limite)
         tarea = Tarea.objects.create(
             espacio=espacio,
             docente=user.perfil_docente,
@@ -795,6 +797,7 @@ def api_tareas(request):
             puntaje_maximo=puntaje_maximo,
             fecha_publicacion=fecha_pub,
             fecha_limite=fecha_limite,
+            trimestre=trimestre,
             estado='PUBLICADA'
         )
 
@@ -1150,7 +1153,7 @@ def api_calificar_entrega(request, pk):
     )
 
     # Calcular promedios actualizados en tiempo real
-    trim_actual = determinar_trimestre(entrega.tarea.fecha_limite or entrega.tarea.fecha_publicacion)
+    trim_actual = determinar_trimestre(tarea=entrega.tarea)
     resumen = calcular_resumen_academico_estudiante(entrega.estudiante, trimestre=trim_actual)
     mat_item = next((m for m in resumen['materias'] if m['espacio_id'] == entrega.tarea.espacio_id), None)
     promedio_materia = mat_item['promedio'] if mat_item else nota
@@ -1271,7 +1274,7 @@ def api_modificar_calificacion_actividad(request):
         notify=True,
     )
 
-    trim_actual = determinar_trimestre(tarea.fecha_limite or tarea.fecha_publicacion)
+    trim_actual = determinar_trimestre(tarea=tarea)
     resumen = calcular_resumen_academico_estudiante(estudiante, trimestre=trim_actual)
     mat_item = next((m for m in resumen['materias'] if m['espacio_id'] == tarea.espacio_id), None)
     promedio_materia = mat_item['promedio'] if mat_item else nota

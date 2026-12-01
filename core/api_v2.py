@@ -24,6 +24,7 @@ from .models import (
 )
 from .calculo_academico import (
     determinar_trimestre,
+    coerce_trimestre,
     guardar_o_actualizar_calificacion,
     recalcular_todo_estudiante,
     verificar_permiso_docente,
@@ -1074,6 +1075,7 @@ def api_crear_tarea_espacio(request, espacio_id):
         return Response({'error': str(exc)}, status=400)
 
     fecha_pub = min(timezone.now(), fecha_limite_dt - timedelta(minutes=1))
+    trimestre = coerce_trimestre(data.get('trimestre')) or determinar_trimestre(fecha_limite_dt)
 
     tarea = Tarea.objects.create(
 
@@ -1087,7 +1089,11 @@ def api_crear_tarea_espacio(request, espacio_id):
 
         fecha_publicacion=fecha_pub,
 
-        fecha_limite=fecha_limite_dt, estado='PUBLICADA'
+        fecha_limite=fecha_limite_dt,
+
+        trimestre=trimestre,
+
+        estado='PUBLICADA'
 
     )
 
@@ -1519,7 +1525,6 @@ def api_enviar_reportes_curso(request, curso_id):
 
 
 def _serialize_tarea_planilla(t):
-    fecha_ref = t.fecha_limite or t.fecha_publicacion
     return {
         'tarea_id': t.id,
         'titulo': t.titulo,
@@ -1527,7 +1532,7 @@ def _serialize_tarea_planilla(t):
         'fecha_limite': t.fecha_limite.strftime('%Y-%m-%d') if t.fecha_limite else '',
         'fecha_limite_corta': t.fecha_limite.strftime('%d/%m') if t.fecha_limite else '',
         'puntaje_maximo': t.puntaje_maximo,
-        'trimestre': determinar_trimestre(fecha_ref),
+        'trimestre': determinar_trimestre(tarea=t),
     }
 
 
@@ -1549,7 +1554,7 @@ def _build_student_entry_excel(
 
     for t in tareas:
         entrega = all_entregas.get((est.id, t.id))
-        t_trim = determinar_trimestre(t.fecha_limite or t.fecha_publicacion)
+        t_trim = determinar_trimestre(tarea=t)
 
         if entrega:
             if entrega.estado not in ('ASIGNADA', 'EN_PROCESO', 'VENCIDA', 'DEVUELTA'):
@@ -2106,6 +2111,7 @@ def api_planilla_crear_tarea(request):
 
     now_dt = timezone.now()
     fecha_pub = min(now_dt, fecha_limite - timedelta(minutes=1))
+    trimestre = coerce_trimestre(data.get('trimestre')) or determinar_trimestre(fecha_limite)
 
     tarea = Tarea.objects.create(
         espacio=espacio,
@@ -2116,6 +2122,7 @@ def api_planilla_crear_tarea(request):
         puntaje_maximo=puntaje_maximo,
         fecha_publicacion=fecha_pub,
         fecha_limite=fecha_limite,
+        trimestre=trimestre,
         estado='PUBLICADA'
     )
 
@@ -2181,7 +2188,16 @@ def api_planilla_gestionar_tarea(request, tarea_id):
             tarea.fecha_limite = nueva_fecha
             if tarea.fecha_publicacion and nueva_fecha < tarea.fecha_publicacion:
                 tarea.fecha_publicacion = nueva_fecha - timedelta(minutes=1)
+        trim_anterior = determinar_trimestre(tarea=tarea)
+        if 'trimestre' in data:
+            trim_norm = coerce_trimestre(data.get('trimestre'))
+            if not trim_norm:
+                return Response({'error': 'Trimestre inválido. Debe ser 1, 2 o 3.'}, status=status.HTTP_400_BAD_REQUEST)
+            tarea.trimestre = trim_norm
         tarea.save()
+        if determinar_trimestre(tarea=tarea) != trim_anterior:
+            for est in _obtener_estudiantes_para_espacio(tarea.espacio):
+                recalcular_todo_estudiante(est)
         return Response({
             'message': f"Actividad '{tarea.titulo}' actualizada.",
             'tarea': _serialize_tarea_planilla(tarea),

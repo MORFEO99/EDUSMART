@@ -36,13 +36,36 @@ def parse_fecha_limite_flexible(raw_fecha, default_today=False):
     raise ValueError('Formato de fecha inválido. Use YYYY-MM-DD o YYYY-MM-DDTHH:MM.')
 
 
-def determinar_trimestre(fecha=None):
+def coerce_trimestre(raw_trim):
+    """Normaliza valores de trimestre ('1', '2', '3') o devuelve '' si no viene definido."""
+    if raw_trim is None:
+        return ''
+    val = str(raw_trim).strip().lower()
+    if val in ('1', '1er', '1ro', 't1', 'trimestre 1', '1er trimestre'):
+        return '1'
+    if val in ('2', '2do', 't2', 'trimestre 2', '2do trimestre'):
+        return '2'
+    if val in ('3', '3er', 't3', 'trimestre 3', '3er trimestre'):
+        return '3'
+    return ''
+
+
+def determinar_trimestre(fecha=None, tarea=None):
     """
-    Determina el trimestre escolar (1, 2, 3) basado en una fecha o fecha actual:
-    - 1er Trimestre: Meses 1 a 5 (Enero - Mayo)
-    - 2do Trimestre: Meses 6 a 8 (Junio - Agosto)
-    - 3er Trimestre: Meses 9 a 12 (Septiembre - Diciembre)
+    Determina el trimestre escolar (1, 2, 3):
+    - Prioriza el campo explícito tarea.trimestre ('1', '2', '3') cuando existe.
+    - Caso contrario calcula por mes de la fecha o fecha de la tarea:
+      - 1er Trimestre: Meses 1 a 5 (Enero - Mayo)
+      - 2do Trimestre: Meses 6 a 8 (Junio - Agosto)
+      - 3er Trimestre: Meses 9 a 12 (Septiembre - Diciembre)
     """
+    if tarea is not None:
+        explicit = coerce_trimestre(getattr(tarea, 'trimestre', ''))
+        if explicit:
+            return explicit
+        if not fecha:
+            fecha = getattr(tarea, 'fecha_limite', None) or getattr(tarea, 'fecha_publicacion', None)
+
     if not fecha:
         fecha = timezone.now()
     m = fecha.month
@@ -181,10 +204,12 @@ def calcular_resumen_academico_estudiante(estudiante, trimestre='all', incluir_p
         'materia', 'docente__usuario', 'curso'
     ).order_by('materia__nombre', 'nombre')
 
-    def in_trim(fecha):
-        if not fecha or str(trimestre).lower() in ['all', 'anual']:
+    def in_trim(fecha, tarea=None):
+        if str(trimestre).lower() in ['all', 'anual']:
             return True
-        return determinar_trimestre(fecha) == str(trimestre)
+        if tarea is None and not fecha:
+            return True
+        return determinar_trimestre(fecha, tarea=tarea) == str(trimestre)
 
     materias_resumen = []
     todas_las_notas = []
@@ -209,7 +234,7 @@ def calcular_resumen_academico_estudiante(estudiante, trimestre='all', incluir_p
 
         for t in tareas_qs:
             f_ref = t.fecha_limite or t.fecha_publicacion
-            if not in_trim(f_ref):
+            if not in_trim(f_ref, tarea=t):
                 continue
 
             entrega = Entrega.objects.filter(tarea=t, estudiante=estudiante).select_related(
@@ -382,7 +407,7 @@ def recalcular_todo_estudiante(estudiante, tarea=None, nota_anterior=None, nota_
          y actualiza el boletín como CORREGIDO con los valores reales recalculados.
     """
     f_tarea = (tarea.fecha_limite or tarea.fecha_publicacion) if tarea else None
-    trim_actual = determinar_trimestre(f_tarea)
+    trim_actual = determinar_trimestre(f_tarea, tarea=tarea)
     hubo_cambio_nota = (
         nota_anterior is not None
         and nota_nueva is not None

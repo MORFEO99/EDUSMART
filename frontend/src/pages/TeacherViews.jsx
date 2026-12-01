@@ -1538,6 +1538,7 @@ export function CreateTaskForm({ onSuccess, onCancel }) {
     descripcion: '',
     materia: '',
     fecha_limite: '',
+    trimestre: getCurrentTrimestre(),
     puntaje_maximo: 100,
     indicaciones: '',
     prioridad: 'MEDIA',
@@ -1716,6 +1717,15 @@ export function CreateTaskForm({ onSuccess, onCancel }) {
             value={form.puntaje_maximo}
             onChange={e => setF('puntaje_maximo', parseInt(e.target.value) || 100)}
           />
+        </div>
+
+        <div className="form-group">
+          <label className="form-label">Trimestre Académico <span className="required">*</span></label>
+          <select className="form-control" value={form.trimestre} onChange={e => setF('trimestre', e.target.value)}>
+            <option value="1">1er Trimestre</option>
+            <option value="2">2do Trimestre</option>
+            <option value="3">3er Trimestre</option>
+          </select>
         </div>
 
         <div className="form-group">
@@ -3076,6 +3086,8 @@ export function TeacherGradebookView({ onNavigate }) {
   } = useDocenteEstructura();
 
   const [search, setSearch] = useState('');
+  const [estadoFiltro, setEstadoFiltro] = useState('todos'); // 'todos' | 'excelente' | 'aprobado' | 'riesgo' | 'sin_notas'
+  const [ordenarPor, setOrdenarPor] = useState('nombre'); // 'nombre' | 'promedio_desc' | 'promedio_asc' | 'cumplimiento_asc'
   const [reportStudent, setReportStudent] = useState(null);
   const [analisisStudent, setAnalisisStudent] = useState(null);
   const [gradesStudent, setGradesStudent] = useState(null);
@@ -3111,11 +3123,61 @@ export function TeacherGradebookView({ onNavigate }) {
     document.body.removeChild(link);
   };
 
-  const filtered = students.filter(s =>
-    !search ||
-    String(s.nombre_completo || '').toLowerCase().includes(search.toLowerCase()) ||
-    String(s.matricula || '').toLowerCase().includes(search.toLowerCase())
-  );
+  const kpis = useMemo(() => {
+    const total = students.length;
+    const conNota = students.filter(s => (s.promedio ?? 0) > 0 || (s.estado_academico && s.estado_academico !== 'Sin notas'));
+    const promCurso = conNota.length > 0
+      ? (conNota.reduce((acc, s) => acc + Number(s.promedio || 0), 0) / conNota.length).toFixed(1)
+      : '—';
+    const excelentes = students.filter(s => s.estado_academico === 'Excelente').length;
+    const aprobados = students.filter(s => s.estado_academico === 'Aprobado' || s.estado_academico === 'Excelente').length;
+    const riesgo = students.filter(s => s.riesgo_academico || s.estado_academico === 'En riesgo').length;
+    const sinNotas = students.filter(s => s.estado_academico === 'Sin notas').length;
+    const cumplimiento = total > 0
+      ? Math.round(students.reduce((acc, s) => acc + Number(s.porcentaje_cumplimiento || 0), 0) / total)
+      : 0;
+    return { total, promCurso, excelentes, aprobados, riesgo, sinNotas, cumplimiento };
+  }, [students]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = students.filter(s => {
+      const matchSearch = !q ||
+        String(s.nombre_completo || '').toLowerCase().includes(q) ||
+        String(s.matricula || '').toLowerCase().includes(q) ||
+        String(s.email || '').toLowerCase().includes(q);
+      if (!matchSearch) return false;
+      if (estadoFiltro === 'excelente') return s.estado_academico === 'Excelente';
+      if (estadoFiltro === 'aprobado') return s.estado_academico === 'Aprobado' || s.estado_academico === 'Excelente';
+      if (estadoFiltro === 'riesgo') return s.riesgo_academico || s.estado_academico === 'En riesgo';
+      if (estadoFiltro === 'sin_notas') return s.estado_academico === 'Sin notas';
+      return true;
+    });
+
+    return [...list].sort((a, b) => {
+      if (ordenarPor === 'promedio_desc') return (b.promedio ?? -1) - (a.promedio ?? -1);
+      if (ordenarPor === 'promedio_asc') return (a.promedio ?? 999) - (b.promedio ?? 999);
+      if (ordenarPor === 'cumplimiento_asc') return (a.porcentaje_cumplimiento ?? 999) - (b.porcentaje_cumplimiento ?? 999);
+      return String(a.nombre_completo || '').localeCompare(String(b.nombre_completo || ''));
+    });
+  }, [students, search, estadoFiltro, ordenarPor]);
+
+  const getScoreBadgeStyle = (s) => {
+    const sinNota = s.estado_academico === 'Sin notas' && !(s.promedio > 0);
+    if (sinNota) return { bg: '#F8FAFC', color: '#64748B', border: '#E2E8F0', label: 'Sin notas' };
+    const n = Number(s.promedio || 0);
+    if (n >= 90) return { bg: '#ECFDF5', color: '#047857', border: '#A7F3D0', label: `${n}/100` };
+    if (n >= 51) return { bg: '#EFF6FF', color: '#1D4ED8', border: '#BFDBFE', label: `${n}/100` };
+    return { bg: '#FEF2F2', color: '#B91C1C', border: '#FECACA', label: `${n}/100` };
+  };
+
+  const getEstadoPill = (s) => {
+    const est = s.estado_academico || 'Sin notas';
+    if (est === 'Excelente') return { bg: '#ECFDF5', color: '#065F46', border: '#A7F3D0', dot: '#10B981' };
+    if (est === 'Aprobado') return { bg: '#EFF6FF', color: '#1E40AF', border: '#BFDBFE', dot: '#3B82F6' };
+    if (est === 'En riesgo' || s.riesgo_academico) return { bg: '#FEF2F2', color: '#991B1B', border: '#FECACA', dot: '#EF4444' };
+    return { bg: '#F8FAFC', color: '#475569', border: '#E2E8F0', dot: '#94A3B8' };
+  };
 
   return (
     <div style={{ display: 'flex', minHeight: 'calc(100vh - 64px)', background: '#F8FAFC', flexWrap: 'wrap' }}>
@@ -3124,52 +3186,82 @@ export function TeacherGradebookView({ onNavigate }) {
         selectedMateriaId={selectedMateriaId}
         selectCombo={selectCombo}
       />
-      <div className="page-container" style={{ flex: 1, minWidth: 320 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14, flexWrap: 'wrap', gap: 12 }}>
-          <div>
-            <h2 style={{ fontSize: '18px', fontWeight: 700, color: '#0F172A', margin: '0 0 3px' }}>
-              {materiaActual ? `${materiaActual.materia_nombre} — Notas` : 'Resultados y Notas'}
-            </h2>
-            <p style={{ fontSize: '12.5px', color: '#64748B', margin: 0 }}>
-              {colegioActual?.colegio_nombre} · {cursoActual?.curso_nombre}
-            </p>
+      <div className="page-container" style={{ flex: 1, minWidth: 320, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {/* Encabezado Ejecutivo */}
+        <div style={{
+          background: '#FFFFFF',
+          border: '1px solid #E2E8F0',
+          borderRadius: 12,
+          padding: '16px 20px',
+          boxShadow: '0 2px 8px rgba(15,23,42,0.04)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 14
+        }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11.5 }}>
+              {colegioActual?.colegio_nombre && (
+                <span style={{ background: '#EFF6FF', color: '#1E3A8A', padding: '2px 8px', borderRadius: 6, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <School size={12} /> {colegioActual.colegio_nombre}
+                </span>
+              )}
+              {cursoActual?.curso_nombre && (
+                <span style={{ background: '#E0F2FE', color: '#0369A1', padding: '2px 8px', borderRadius: 6, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <GraduationCap size={12} /> {cursoActual.curso_nombre}
+                </span>
+              )}
+              {materiaActual?.materia_nombre && (
+                <span style={{ background: '#EEF2FF', color: '#4338CA', padding: '2px 8px', borderRadius: 6, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <BookOpen size={12} /> {materiaActual.materia_nombre}
+                </span>
+              )}
+            </div>
+            <div>
+              <h2 style={{ fontSize: '20px', fontWeight: 800, color: '#0F172A', margin: '0 0 2px', letterSpacing: '-0.01em' }}>
+                {materiaActual ? `Resultados y Notas — ${materiaActual.materia_nombre}` : 'Resultados y Notas'}
+              </h2>
+              <p style={{ fontSize: '12.5px', color: '#64748B', margin: 0 }}>
+                Libro oficial de calificaciones, boletines trimestrales, historial de auditoría y seguimiento académico.
+              </p>
+            </div>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <div style={{ position: 'relative', width: 200 }}>
-              <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#8A8886' }} />
-              <input
-                className="form-control"
-                style={{ paddingLeft: 30, height: 34, fontSize: '12.5px' }}
-                placeholder="Buscar estudiante..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </div>
+            <button
+              className="btn btn-secondary btn-sm"
+              onClick={reload}
+              disabled={loading}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, height: 34 }}
+              title="Actualizar promedios y calificaciones"
+            >
+              <RefreshCw size={13} /> Actualizar
+            </button>
 
             <button
               className="btn btn-secondary btn-sm"
               onClick={() => setShowGeneralAudit(true)}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, height: 34, color: '#4338CA', borderColor: '#C7D2FE', background: '#EEF2FF' }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, height: 34, color: '#4338CA', borderColor: '#C7D2FE', background: '#EEF2FF', fontWeight: 700 }}
               title="Ver historial de auditoría de calificaciones de esta materia/curso"
             >
-              <History size={13} /> Historial Auditoría
+              <History size={13} /> Auditoría
             </button>
 
             <button
               className="btn btn-secondary btn-sm"
               onClick={exportToCSV}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, height: 34 }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, height: 34, fontWeight: 600 }}
               title="Descargar tabla de esta materia en formato CSV compatible con Excel"
             >
-              <Download size={13} /> Excel
+              <Download size={13} /> Exportar Excel
             </button>
 
             {cursoActual?.curso_id && (
               <button
                 className="btn btn-secondary btn-sm"
                 onClick={() => window.open(`/api/v2/cursos/${cursoActual.curso_id}/boletin-pdf/`, '_blank')}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, height: 34, color: '#059669', borderColor: '#A7F3D0', background: '#ECFDF5' }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, height: 34, color: '#059669', borderColor: '#A7F3D0', background: '#ECFDF5', fontWeight: 700 }}
                 title="Descargar cuadro oficial del curso en PDF"
               >
                 <FileText size={13} /> PDF Curso
@@ -3180,13 +3272,81 @@ export function TeacherGradebookView({ onNavigate }) {
               <button
                 className="btn btn-primary btn-sm"
                 onClick={() => onNavigate('lista-excel')}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, height: 34, background: '#1E3A8A' }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, height: 34, background: '#1E3A8A', fontWeight: 700 }}
               >
-                <FileSpreadsheet size={13} /> Lista Excel
+                <FileSpreadsheet size={13} /> Ir a Planilla Excel
               </button>
             )}
           </div>
         </div>
+
+        {/* Tarjetas KPI de Resumen Académico */}
+        {!loading && students.length > 0 && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
+            <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: 10, padding: '12px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>Estudiantes</div>
+                <div style={{ fontSize: 22, fontWeight: 800, color: '#0F172A', marginTop: 2 }}>{kpis.total}</div>
+              </div>
+              <div style={{ width: 38, height: 38, borderRadius: 10, background: '#F1F5F9', color: '#334155', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Users size={18} />
+              </div>
+            </div>
+
+            <div style={{ background: '#EFF6FF', border: '1px solid #BFDBFE', borderRadius: 10, padding: '12px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 700, color: '#1E40AF', textTransform: 'uppercase' }}>Promedio Curso</div>
+                <div style={{ fontSize: 22, fontWeight: 900, color: '#1E3A8A', marginTop: 2 }}>
+                  {kpis.promCurso}<span style={{ fontSize: 12, fontWeight: 700, color: '#64748B' }}>/100</span>
+                </div>
+              </div>
+              <div style={{ width: 38, height: 38, borderRadius: 10, background: '#DBEAFE', color: '#1E40AF', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Award size={18} />
+              </div>
+            </div>
+
+            <div style={{ background: '#ECFDF5', border: '1px solid #A7F3D0', borderRadius: 10, padding: '12px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 700, color: '#065F46', textTransform: 'uppercase' }}>Aprobados (≥51)</div>
+                <div style={{ fontSize: 22, fontWeight: 800, color: '#047857', marginTop: 2 }}>
+                  {kpis.aprobados} <span style={{ fontSize: 12, fontWeight: 600 }}>({kpis.total ? Math.round((kpis.aprobados / kpis.total) * 100) : 0}%)</span>
+                </div>
+              </div>
+              <div style={{ width: 38, height: 38, borderRadius: 10, background: '#D1FAE5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <CheckCircle size={18} />
+              </div>
+            </div>
+
+            <div style={{
+              background: kpis.riesgo > 0 ? '#FEF2F2' : '#FFFFFF',
+              border: kpis.riesgo > 0 ? '1px solid #FCA5A5' : '1px solid #E2E8F0',
+              borderRadius: 10, padding: '12px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between'
+            }}>
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 700, color: kpis.riesgo > 0 ? '#B91C1C' : '#64748B', textTransform: 'uppercase' }}>En Riesgo</div>
+                <div style={{ fontSize: 22, fontWeight: 800, color: kpis.riesgo > 0 ? '#B91C1C' : '#475569', marginTop: 2 }}>{kpis.riesgo}</div>
+              </div>
+              <div style={{
+                width: 38, height: 38, borderRadius: 10,
+                background: kpis.riesgo > 0 ? '#FEE2E2' : '#F1F5F9',
+                color: kpis.riesgo > 0 ? '#DC2626' : '#64748B',
+                display: 'flex', alignItems: 'center', justifyContent: 'center'
+              }}>
+                <AlertTriangle size={18} />
+              </div>
+            </div>
+
+            <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: 10, padding: '12px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>Cumplimiento</div>
+                <div style={{ fontSize: 22, fontWeight: 800, color: '#4F46E5', marginTop: 2 }}>{kpis.cumplimiento}%</div>
+              </div>
+              <div style={{ width: 38, height: 38, borderRadius: 10, background: '#EEF2FF', color: '#4338CA', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <TrendingUp size={18} />
+              </div>
+            </div>
+          </div>
+        )}
 
         {estructuraError && (
           <Alert type="error">
@@ -3200,105 +3360,277 @@ export function TeacherGradebookView({ onNavigate }) {
         )}
 
         {loading ? (
-        <Loading text="Cargando calificaciones de la materia..." />
-      ) : filtered.length === 0 ? (
-        <EmptyState
-          icon={Award}
-          title="Sin estudiantes en esta materia"
-          description="Selecciona otro colegio, curso o materia para visualizar los resultados."
-        />
-      ) : (
-        <div className="teams-table-container">
-          <table className="teams-table">
-            <thead>
-              <tr>
-                <th>Estudiante</th>
-                <th>Matricula</th>
-                <th>Grado / Paralelo</th>
-                <th>Tareas Entregadas</th>
-                <th>Tareas Pendientes</th>
-                <th>Cumplimiento</th>
-                <th>Promedio Actual</th>
-                <th>Rendimiento</th>
-                <th style={{ textAlign: 'center' }}>Acciones</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map(s => {
-                const noteColor = getNoteColor(s.promedio);
-                return (
-                  <tr key={s.id}>
-                    <td style={{ fontWeight: 600, color: '#242424' }}>{s.nombre_completo}</td>
-                    <td>{s.matricula}</td>
-                    <td>{s.paralelo ? `${s.grado} "${s.paralelo}"` : s.grado}</td>
-                    <td>{s.tareas_entregadas} de {s.tareas_asignadas}</td>
-                    <td style={{ color: s.tareas_pendientes > 0 ? '#CA5010' : '#616161' }}>
-                      {s.tareas_pendientes}
-                    </td>
-                    <td style={{ width: 140 }}>
-                      <ProgressBar value={s.porcentaje_cumplimiento} color={s.porcentaje_cumplimiento >= 80 ? 'success' : 'warning'} height={6} showLabel />
-                    </td>
-                    <td>
-                      <span style={{ fontWeight: 700, fontSize: '14px', color: noteColor }}>
-                        {s.promedio > 0 ? `${s.promedio}/100` : '-'}
-                      </span>
-                    </td>
-                    <td>
-                      <span className={`badge ${s.estado_academico === 'Excelente' || s.estado_academico === 'Aprobado' ? 'badge-calificada' : s.estado_academico === 'Regular' || s.estado_academico === 'Sin notas' ? 'badge-pendiente' : 'badge-vencida'}`}>
-                        {s.estado_academico}
-                      </span>
-                    </td>
-                    <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
-                      <div style={{ display: 'inline-flex', gap: 5, flexWrap: 'wrap' }}>
-                        <button
-                          className="btn btn-primary btn-sm"
-                          style={{ fontSize: 11, padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: 4, background: '#1E3A8A' }}
-                          onClick={() => setGradesStudent(s)}
-                          title="Gestionar y corregir calificaciones del estudiante"
-                        >
-                          <Edit size={11} /> Notas
-                        </button>
-                        <button
-                          className="btn btn-outline btn-sm"
-                          style={{ fontSize: 11, padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: 4, color: '#059669', borderColor: '#A7F3D0', background: '#ECFDF5' }}
-                          onClick={() => setBoletinStudent(s)}
-                          title="Gestionar, previsualizar y versionar boletín trimestral"
-                        >
-                          <FileCheck size={11} /> Boletín
-                        </button>
-                        <button
-                          className="btn btn-outline btn-sm"
-                          style={{ fontSize: 11, padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: 4, color: '#4338CA', borderColor: '#C7D2FE', background: '#F5F3FF' }}
-                          onClick={() => setAuditStudent(s)}
-                          title="Historial de modificaciones de notas de este estudiante"
-                        >
-                          <History size={11} /> Auditoría
-                        </button>
-                        <button
-                          className="btn btn-outline btn-sm"
-                          style={{ fontSize: 11, padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: 4, color: '#0284C7', borderColor: '#BAE6FD' }}
-                          onClick={() => setAnalisisStudent(s)}
-                          title="Ver análisis numérico de tendencias, regresión e IREC"
-                        >
-                          <Calculator size={11} /> Analítica
-                        </button>
-                        <button
-                          className="btn btn-outline btn-sm"
-                          style={{ fontSize: 11, padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                          onClick={() => setReportStudent(s)}
-                          title="Enviar reporte de desempeno academico"
-                        >
-                          <Send size={11} /> Reporte
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
+          <Loading text="Cargando calificaciones de la materia..." />
+        ) : students.length === 0 ? (
+          <EmptyState
+            icon={Award}
+            title="Sin estudiantes en esta materia"
+            description="Selecciona otro colegio, curso o materia para visualizar los resultados."
+          />
+        ) : (
+          <div style={{
+            background: '#FFFFFF',
+            borderRadius: 12,
+            border: '1px solid #E2E8F0',
+            boxShadow: '0 2px 8px rgba(15,23,42,0.04)',
+            overflow: 'hidden'
+          }}>
+            {/* Sub-barra de filtros, búsqueda y ordenamiento */}
+            <div style={{
+              padding: '12px 16px',
+              borderBottom: '1px solid #E2E8F0',
+              background: '#FAFAFA',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ position: 'relative', width: 240 }}>
+                  <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#8A8886' }} />
+                  <input
+                    className="form-control"
+                    style={{ paddingLeft: 30, height: 34, fontSize: '12.5px', borderRadius: 7 }}
+                    placeholder="Buscar estudiante o RUDE..."
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                </div>
+
+                <select
+                  className="form-control"
+                  value={ordenarPor}
+                  onChange={e => setOrdenarPor(e.target.value)}
+                  style={{ height: 34, fontSize: 12, width: 'auto', minWidth: 165, borderRadius: 7, fontWeight: 600, color: '#334155' }}
+                  aria-label="Ordenar estudiantes"
+                >
+                  <option value="nombre">Orden: Alfabético (A-Z)</option>
+                  <option value="promedio_desc">Orden: Mayor Promedio</option>
+                  <option value="promedio_asc">Orden: Menor Promedio</option>
+                  <option value="cumplimiento_asc">Orden: Menor Cumplimiento</option>
+                </select>
+              </div>
+
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {[
+                  { id: 'todos', label: 'Todos', count: kpis.total, color: '#475569' },
+                  { id: 'excelente', label: 'Excelentes', count: kpis.excelentes, color: '#059669' },
+                  { id: 'aprobado', label: 'Aprobados', count: kpis.aprobados, color: '#1D4ED8' },
+                  { id: 'riesgo', label: 'En Riesgo', count: kpis.riesgo, color: '#DC2626' },
+                  { id: 'sin_notas', label: 'Sin Notas', count: kpis.sinNotas, color: '#64748B' },
+                ].map(f => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setEstadoFiltro(f.id)}
+                    style={{
+                      padding: '5px 10px',
+                      borderRadius: 7,
+                      border: estadoFiltro === f.id ? `1.5px solid ${f.color}` : '1px solid #CBD5E1',
+                      background: estadoFiltro === f.id ? '#FFFFFF' : '#F1F5F9',
+                      color: estadoFiltro === f.id ? f.color : '#475569',
+                      fontSize: 11.5,
+                      fontWeight: estadoFiltro === f.id ? 700 : 500,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                    }}
+                  >
+                    <span>{f.label}</span>
+                    <span style={{
+                      background: estadoFiltro === f.id ? f.color : '#E2E8F0',
+                      color: estadoFiltro === f.id ? '#FFFFFF' : '#475569',
+                      fontSize: 10, fontWeight: 700, padding: '1px 5px', borderRadius: 8
+                    }}>
+                      {f.count}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filtered.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '40px 20px', color: '#64748B' }}>
+                <Search size={30} style={{ margin: '0 auto 8px', color: '#CBD5E1', display: 'block' }} />
+                <p style={{ fontWeight: 600, fontSize: 14, marginBottom: 8 }}>Ningún estudiante coincide con este filtro.</p>
+                <button className="btn btn-secondary btn-sm" onClick={() => { setSearch(''); setEstadoFiltro('todos'); }}>
+                  Ver todos los estudiantes
+                </button>
+              </div>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table className="teams-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+                  <thead>
+                    <tr style={{ background: '#F8FAFC', borderBottom: '2px solid #E2E8F0' }}>
+                      <th style={{ width: 42, textAlign: 'center', fontSize: 11, color: '#64748B' }}>#</th>
+                      <th style={{ minWidth: 220 }}>Estudiante</th>
+                      <th style={{ minWidth: 130 }}>RUDE · Curso</th>
+                      <th style={{ minWidth: 150, textAlign: 'center' }}>Actividades</th>
+                      <th style={{ minWidth: 140 }}>Cumplimiento</th>
+                      <th style={{ minWidth: 110, textAlign: 'center' }}>Promedio</th>
+                      <th style={{ minWidth: 110, textAlign: 'center' }}>Rendimiento</th>
+                      <th style={{ textAlign: 'center', minWidth: 320 }}>Acciones Académicas</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filtered.map((s, idx) => {
+                      const scoreStyle = getScoreBadgeStyle(s);
+                      const pill = getEstadoPill(s);
+                      const initials = String(s.nombre_completo || 'ES').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+
+                      return (
+                        <tr key={s.id} style={{ borderBottom: '1px solid #F1F5F9' }}>
+                          <td style={{ textAlign: 'center', fontSize: 12, fontWeight: 700, color: '#94A3B8' }}>
+                            {idx + 1}
+                          </td>
+
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                              <div style={{
+                                width: 34, height: 34, borderRadius: '50%', flexShrink: 0,
+                                background: pill.bg, color: pill.color, border: `1px solid ${pill.border}`,
+                                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                fontWeight: 800, fontSize: 12
+                              }}>
+                                {initials || 'E'}
+                              </div>
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontWeight: 700, fontSize: 13, color: '#0F172A' }}>{s.nombre_completo}</div>
+                                <div style={{ fontSize: 11, color: '#64748B', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 210 }}>
+                                  {s.email || s.matricula}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+
+                          <td>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'flex-start' }}>
+                              <span style={{ fontFamily: 'monospace', fontSize: 11, background: '#F1F5F9', color: '#334155', padding: '2px 6px', borderRadius: 4, fontWeight: 700 }}>
+                                {s.matricula}
+                              </span>
+                              <span style={{ fontSize: 11, color: '#64748B' }}>
+                                {s.paralelo ? `${s.grado} "${s.paralelo}"` : s.grado}
+                              </span>
+                            </div>
+                          </td>
+
+                          <td style={{ textAlign: 'center' }}>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                              <span style={{ fontSize: 11, fontWeight: 700, background: '#ECFDF5', color: '#047857', padding: '2px 7px', borderRadius: 6, border: '1px solid #A7F3D0' }}>
+                                ✓ {s.tareas_entregadas}/{s.tareas_asignadas}
+                              </span>
+                              {s.tareas_pendientes > 0 && (
+                                <span style={{ fontSize: 11, fontWeight: 700, background: '#FFF7ED', color: '#C2410C', padding: '2px 7px', borderRadius: 6, border: '1px solid #FED7AA' }}>
+                                  {s.tareas_pendientes} pend.
+                                </span>
+                              )}
+                            </div>
+                          </td>
+
+                          <td style={{ width: 145 }}>
+                            <ProgressBar value={s.porcentaje_cumplimiento} color={s.porcentaje_cumplimiento >= 80 ? 'success' : 'warning'} height={6} showLabel />
+                          </td>
+
+                          <td style={{ textAlign: 'center' }}>
+                            <span style={{
+                              display: 'inline-block',
+                              background: scoreStyle.bg,
+                              color: scoreStyle.color,
+                              border: `1.5px solid ${scoreStyle.border}`,
+                              borderRadius: 8,
+                              padding: '4px 10px',
+                              fontWeight: 800,
+                              fontSize: 13
+                            }}>
+                              {scoreStyle.label}
+                            </span>
+                          </td>
+
+                          <td style={{ textAlign: 'center' }}>
+                            <span style={{
+                              display: 'inline-flex', alignItems: 'center', gap: 5,
+                              background: pill.bg, color: pill.color, border: `1px solid ${pill.border}`,
+                              borderRadius: 20, padding: '3px 10px', fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap'
+                            }}>
+                              <span style={{ width: 6, height: 6, borderRadius: '50%', background: pill.dot }} />
+                              {s.estado_academico || 'Sin notas'}
+                            </span>
+                          </td>
+
+                          <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
+                            <div style={{ display: 'inline-flex', gap: 5, flexWrap: 'wrap', justifyContent: 'center' }}>
+                              <button
+                                className="btn btn-primary btn-sm"
+                                style={{ height: 28, fontSize: 11, padding: '0 9px', display: 'inline-flex', alignItems: 'center', gap: 4, background: '#1E3A8A', borderRadius: 6, fontWeight: 700 }}
+                                onClick={() => setGradesStudent(s)}
+                                title="Gestionar y corregir calificaciones del estudiante"
+                              >
+                                <Edit size={11} /> Notas
+                              </button>
+                              <button
+                                className="btn btn-outline btn-sm"
+                                style={{ height: 28, fontSize: 11, padding: '0 8px', display: 'inline-flex', alignItems: 'center', gap: 4, color: '#059669', borderColor: '#A7F3D0', background: '#ECFDF5', borderRadius: 6, fontWeight: 600 }}
+                                onClick={() => setBoletinStudent(s)}
+                                title="Gestionar, previsualizar y versionar boletín trimestral"
+                              >
+                                <FileCheck size={11} /> Boletín
+                              </button>
+                              <button
+                                className="btn btn-outline btn-sm"
+                                style={{ height: 28, fontSize: 11, padding: '0 8px', display: 'inline-flex', alignItems: 'center', gap: 4, color: '#4338CA', borderColor: '#C7D2FE', background: '#F5F3FF', borderRadius: 6, fontWeight: 600 }}
+                                onClick={() => setAuditStudent(s)}
+                                title="Historial de modificaciones de notas de este estudiante"
+                              >
+                                <History size={11} /> Auditoría
+                              </button>
+                              <button
+                                className="btn btn-outline btn-sm"
+                                style={{ height: 28, fontSize: 11, padding: '0 8px', display: 'inline-flex', alignItems: 'center', gap: 4, color: '#0284C7', borderColor: '#BAE6FD', background: '#F0F9FF', borderRadius: 6, fontWeight: 600 }}
+                                onClick={() => setAnalisisStudent(s)}
+                                title="Ver análisis numérico de tendencias, regresión e IREC"
+                              >
+                                <Calculator size={11} /> Analítica
+                              </button>
+                              <button
+                                className="btn btn-outline btn-sm"
+                                style={{ height: 28, fontSize: 11, padding: '0 8px', display: 'inline-flex', alignItems: 'center', gap: 4, borderRadius: 6, fontWeight: 600 }}
+                                onClick={() => setReportStudent(s)}
+                                title="Enviar reporte de desempeño académico"
+                              >
+                                <Send size={11} /> Reporte
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr style={{ background: '#F1F5F9', borderTop: '2px solid #CBD5E1' }}>
+                      <td colSpan={4} style={{ fontWeight: 800, fontSize: 12, color: '#1E3A8A', padding: '10px 14px' }}>
+                        RESUMEN DEL GRUPO ({filtered.length} estudiantes mostrados)
+                      </td>
+                      <td style={{ fontWeight: 800, fontSize: 12, color: '#334155', padding: '10px 12px' }}>
+                        {filtered.length > 0 ? Math.round(filtered.reduce((a, s) => a + Number(s.porcentaje_cumplimiento || 0), 0) / filtered.length) : 0}% prom.
+                      </td>
+                      <td style={{ textAlign: 'center', fontWeight: 900, fontSize: 13.5, color: '#1E3A8A', padding: '10px 12px' }}>
+                        {(() => {
+                          const valid = filtered.filter(s => (s.promedio ?? 0) > 0 || s.estado_academico !== 'Sin notas');
+                          return valid.length > 0 ? `${(valid.reduce((a, s) => a + Number(s.promedio || 0), 0) / valid.length).toFixed(1)}/100` : '—';
+                        })()}
+                      </td>
+                      <td colSpan={2} style={{ fontSize: 11.5, color: '#475569', fontWeight: 600, padding: '10px 14px' }}>
+                        {filtered.filter(s => s.estado_academico === 'Excelente').length} excelentes · {filtered.filter(s => s.riesgo_academico || s.estado_academico === 'En riesgo').length} en riesgo
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
 
       {/* Modal: Send report */}
       {reportStudent && (

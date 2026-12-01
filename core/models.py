@@ -294,6 +294,7 @@ class CriterioRubrica(models.Model):
 
 class Tarea(models.Model):
     ESTADOS = (('BORRADOR', 'Borrador'), ('PUBLICADA', 'Publicada'), ('FINALIZADA', 'Finalizada'))
+    TRIMESTRES = (('1', '1er Trimestre'), ('2', '2do Trimestre'), ('3', '3er Trimestre'))
     espacio = models.ForeignKey(Espacio, on_delete=models.CASCADE, related_name='tareas')
     docente = models.ForeignKey(Docente, on_delete=models.CASCADE, related_name='tareas')
     rubrica = models.ForeignKey(Rubrica, on_delete=models.SET_NULL, null=True, blank=True, related_name='tareas')
@@ -303,6 +304,7 @@ class Tarea(models.Model):
     puntaje_maximo = models.IntegerField(default=100, validators=[MinValueValidator(1), MaxValueValidator(100)])
     fecha_publicacion = models.DateTimeField(default=timezone.now)
     fecha_limite = models.DateTimeField()
+    trimestre = models.CharField(max_length=10, choices=TRIMESTRES, blank=True, default='')
     estado = models.CharField(max_length=20, choices=ESTADOS, default='PUBLICADA')
 
     class Meta:
@@ -496,10 +498,13 @@ class HistorialCalificacion(models.Model):
         if not self.usuario and self.docente:
             self.usuario = self.docente.usuario
         if not self.trimestre and self.tarea:
-            f = self.tarea.fecha_limite or self.tarea.fecha_publicacion
-            if f:
-                m = f.month
-                self.trimestre = '1' if 1 <= m <= 5 else ('2' if 6 <= m <= 8 else '3')
+            if getattr(self.tarea, 'trimestre', '') in ('1', '2', '3'):
+                self.trimestre = self.tarea.trimestre
+            else:
+                f = self.tarea.fecha_limite or self.tarea.fecha_publicacion
+                if f:
+                    m = f.month
+                    self.trimestre = '1' if 1 <= m <= 5 else ('2' if 6 <= m <= 8 else '3')
         super().save(*args, **kwargs)
 
 

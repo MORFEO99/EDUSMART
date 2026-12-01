@@ -24,8 +24,12 @@ function getBadgeStyle(estado, vencida) {
 // Form: Crear Tarea dentro del Espacio
 // ─────────────────────────────────────────────────────────────
 function FormCrearTarea({ espacioId, onClose, onSaved }) {
+  const defaultTrim = (() => {
+    const m = new Date().getMonth() + 1;
+    return m <= 5 ? '1' : m <= 8 ? '2' : '3';
+  })();
   const [form, setForm] = useState({
-    titulo: '', descripcion: '', fecha_limite: '', puntaje_maximo: 100, indicaciones: ''
+    titulo: '', descripcion: '', fecha_limite: '', puntaje_maximo: 100, indicaciones: '', trimestre: defaultTrim
   });
   const [archivos, setArchivos] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -50,6 +54,7 @@ function FormCrearTarea({ espacioId, onClose, onSaved }) {
       formData.append('indicaciones', form.indicaciones);
       formData.append('fecha_limite', form.fecha_limite);
       formData.append('puntaje_maximo', form.puntaje_maximo);
+      formData.append('trimestre', form.trimestre);
       
       archivos.forEach(file => {
         formData.append('archivos', file);
@@ -99,7 +104,15 @@ function FormCrearTarea({ espacioId, onClose, onSaved }) {
           </div>
         )}
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
+        <div className="form-group">
+          <label className="form-label">Trimestre *</label>
+          <select className="form-control" value={form.trimestre} onChange={e => setForm({ ...form, trimestre: e.target.value })}>
+            <option value="1">1er Trimestre</option>
+            <option value="2">2do Trimestre</option>
+            <option value="3">3er Trimestre</option>
+          </select>
+        </div>
         <div className="form-group">
           <label className="form-label">Fecha y hora límite *</label>
           <input className="form-control" type="datetime-local" value={form.fecha_limite} onChange={e => setForm({ ...form, fecha_limite: e.target.value })} required />
