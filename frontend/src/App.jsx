@@ -133,6 +133,8 @@ export default function App() {
   const [showNotifs, setShowNotifs] = useState(false);
   const [showTeacherCreate, setShowTeacherCreate] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [taskSyncVersion, setTaskSyncVersion] = useState(0);
+  const [lastCreatedTask, setLastCreatedTask] = useState(null);
 
   const loadNotifications = () => {
     commonAPI.notifications()
@@ -269,7 +271,7 @@ export default function App() {
         // ── GESTIÓN ACADÉMICA ────────────────────────────────
         case 'tareas':
         case 'mis-tareas':  // alias para compatibilidad con navegación interna
-          return <TeacherTasksView onNavigate={handleNavigate} onOpenCreate={() => setShowTeacherCreate(true)} />;
+          return <TeacherTasksView onNavigate={handleNavigate} onOpenCreate={() => setShowTeacherCreate(true)} refreshKey={taskSyncVersion} />;
 
         case 'evaluaciones-ia':
           return <TeacherEvaluacionesIAView onNavigate={handleNavigate} />;
@@ -288,7 +290,7 @@ export default function App() {
           return <TeacherReportsView onNavigate={handleNavigate} />;
 
         case 'lista-excel':
-          return <ListaExcelDocente onNavigate={handleNavigate} />;
+          return <ListaExcelDocente onNavigate={handleNavigate} refreshKey={taskSyncVersion} lastCreatedTask={lastCreatedTask} />;
 
         // ── PERFIL ───────────────────────────────────────────
         case 'mi-perfil':
@@ -324,6 +326,13 @@ export default function App() {
           user={user}
           notifCount={unreadCount}
           onOpenNotifications={() => setShowNotifs(!showNotifs)}
+          onOpenQuickAction={() => {
+            if (user?.rol === 'DOCENTE') {
+              setShowTeacherCreate(true);
+            } else {
+              handleNavigate('mis-espacios');
+            }
+          }}
           onNavigate={handleNavigate}
           onToggleMobileMenu={() => setSidebarOpen(prev => !prev)}
         />
@@ -350,9 +359,13 @@ export default function App() {
         title="Crear Nueva Tarea Académica"
       >
         <CreateTaskForm
-          onSuccess={() => {
+          onSuccess={(res) => {
             setShowTeacherCreate(false);
-            setSection('mis-tareas');
+            setLastCreatedTask(res?.tarea || null);
+            setTaskSyncVersion(v => v + 1);
+            if (section !== 'lista-excel' && section !== 'mis-tareas' && section !== 'tareas') {
+              setSection('mis-tareas');
+            }
           }}
           onCancel={() => setShowTeacherCreate(false)}
         />

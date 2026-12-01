@@ -736,7 +736,7 @@ function CellDetailModal({ estudiante, tarea, cal, onClose, onSaved }) {
   );
 }
 
-export default function ListaExcelDocente({ onNavigate }) {
+export default function ListaExcelDocente({ onNavigate, refreshKey = 0, lastCreatedTask = null }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -762,10 +762,12 @@ export default function ListaExcelDocente({ onNavigate }) {
   const [cellStatus, setCellStatus] = useState({}); // key -> 'saving' | 'saved' | 'error'
   const [actionToast, setActionToast] = useState('');
   const [actionError, setActionError] = useState('');
+  const [highlightedTaskId, setHighlightedTaskId] = useState(null);
   const [showCreateColModal, setShowCreateColModal] = useState(false);
   const [columnMenuTarget, setColumnMenuTarget] = useState(null);
   const [cellDetailTarget, setCellDetailTarget] = useState(null); // { estudiante, tarea, cal }
   const inputRefs = useRef({});
+  const tableScrollRef = useRef(null);
   const suppressedBlurKeyRef = useRef(null);
 
   // Modales de reportes
@@ -790,7 +792,27 @@ export default function ListaExcelDocente({ onNavigate }) {
     setActionError('');
   }, []);
 
-  const loadData = useCallback((preserveSelection = false) => {
+  const focusAndHighlightNewTask = useCallback((tareaId, firstStudentId) => {
+    if (!tareaId) return;
+    setHighlightedTaskId(tareaId);
+    setTimeout(() => {
+      setHighlightedTaskId(prev => (prev === tareaId ? null : prev));
+    }, 6000);
+    setTimeout(() => {
+      if (tableScrollRef.current) {
+        tableScrollRef.current.scrollLeft = tableScrollRef.current.scrollWidth;
+      }
+      if (firstStudentId) {
+        const el = inputRefs.current[`${firstStudentId}_${tareaId}`];
+        if (el) {
+          el.focus();
+          el.select();
+        }
+      }
+    }, 90);
+  }, []);
+
+  const loadData = useCallback((preserveSelection = false, targetEspacioId = null) => {
     setLoading(true);
     setError('');
     return commonAPI.listaExcel()
@@ -799,6 +821,19 @@ export default function ListaExcelDocente({ onNavigate }) {
         setDraftGrades({});
         const cols = res?.colegios || [];
         if (cols.length > 0) {
+          if (targetEspacioId != null) {
+            for (const c of cols) {
+              for (const cu of (c.cursos || [])) {
+                const matchMat = (cu.materias || []).find(m => String(m.espacio_id) === String(targetEspacioId));
+                if (matchMat) {
+                  setSelectedColegioId(c.colegio_id);
+                  setSelectedCursoId(cu.curso_id);
+                  setSelectedMateriaId(matchMat.materia_id);
+                  return res;
+                }
+              }
+            }
+          }
           const { col, cur, mat } = selectionRef.current;
           const activeCol = (preserveSelection && col && cols.find(c => c.colegio_id === col)) || cols[0];
           setSelectedColegioId(activeCol.colegio_id);
@@ -818,6 +853,7 @@ export default function ListaExcelDocente({ onNavigate }) {
             setSelectedMateriaId(null);
           }
         }
+        return res;
       })
       .catch(err => setError(err.message || 'Error al cargar lista de estudiantes'))
       .finally(() => setLoading(false));
@@ -826,6 +862,34 @@ export default function ListaExcelDocente({ onNavigate }) {
   useEffect(() => {
     loadData(false);
   }, [loadData]);
+
+  useEffect(() => {
+    if (refreshKey > 0) {
+      setTrimestreFiltro('todos');
+      const targetEsp = lastCreatedTask?.espacio_id ?? lastCreatedTask?.espacio ?? null;
+      loadData(true, targetEsp).then(res => {
+        const newId = lastCreatedTask?.id || lastCreatedTask?.tarea_id;
+        if (newId && res?.colegios) {
+          let firstEstId = null;
+          for (const c of res.colegios) {
+            for (const cu of (c.cursos || [])) {
+              for (const m of (cu.materias || [])) {
+                if ((m.tareas || []).some(t => t.tarea_id === newId)) {
+                  firstEstId = m.estudiantes?.[0]?.estudiante_id || null;
+                }
+              }
+            }
+          }
+          focusAndHighlightNewTask(newId, firstEstId);
+        }
+        showTempToast(
+          lastCreatedTask?.titulo
+            ? `✓ Tarea "${lastCreatedTask.titulo}" agregada: columna y celdas creadas automáticamente en la planilla.`
+            : '✓ Planilla sincronizada con las nuevas tareas.'
+        );
+      });
+    }
+  }, [refreshKey, lastCreatedTask, loadData, focusAndHighlightNewTask, showTempToast]);
 
   // Objetos seleccionados
   const colegios = useMemo(() => data?.colegios || [], [data]);
@@ -1679,7 +1743,7 @@ export default function ListaExcelDocente({ onNavigate }) {
           </div>
 
           {/* Tabla Excel */}
-          <div style={{ overflowX: 'auto', maxHeight: '660px', position: 'relative' }}>
+          <div ref={tableScrollRef} style={{ overflowX: 'auto', maxHeight: '660px', position: 'relative' }}>
             {estudiantesFiltrados.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '40px 20px', color: '#64748B' }}>
                 <Search size={32} style={{ margin: '0 auto 8px', color: '#CBD5E1', display: 'block' }} />
@@ -1706,36 +1770,51 @@ export default function ListaExcelDocente({ onNavigate }) {
                     <th style={{ ...thStyle, minWidth: 98 }}>Estado</th>
 
                     {/* Columnas editables de cada tarea */}
-                    {tareasVisibles.map((t, idx) => (
-                      <th
-                        key={t.tarea_id}
-                        style={{ ...thStyle, minWidth: 146, maxWidth: 175, padding: '6px 8px', background: '#F8FAFC' }}
-                        title={`${t.titulo}${t.fecha_limite_corta ? ` (${t.fecha_limite_corta})` : ''}`}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
-                          <span style={{ fontSize: 10.5, fontWeight: 800, color: '#1E40AF' }}>
-                            T{idx + 1} {t.fecha_limite_corta ? `· ${t.fecha_limite_corta}` : ''}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setColumnMenuTarget(t)}
-                            title="Editar columna, calificación en lote o eliminar"
-                            style={{
-                              background: '#E2E8F0', border: 'none', borderRadius: 4, padding: '2px 4px',
-                              cursor: 'pointer', color: '#334155', display: 'inline-flex', alignItems: 'center'
-                            }}
-                          >
-                            <MoreVertical size={12} />
-                          </button>
-                        </div>
-                        <div style={{
-                          fontSize: 11, fontWeight: 700, color: '#0F172A', textTransform: 'none', letterSpacing: 0,
-                          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 2, textAlign: 'left'
-                        }}>
-                          {t.titulo}
-                        </div>
-                      </th>
-                    ))}
+                    {tareasVisibles.map((t, idx) => {
+                      const isNewCol = highlightedTaskId === t.tarea_id;
+                      return (
+                        <th
+                          key={t.tarea_id}
+                          style={{
+                            ...thStyle,
+                            minWidth: 146,
+                            maxWidth: 175,
+                            padding: '6px 8px',
+                            background: isNewCol ? '#DBEAFE' : '#F8FAFC',
+                            boxShadow: isNewCol ? 'inset 0 2px 0 #2563EB' : 'none',
+                          }}
+                          title={`${t.titulo}${t.fecha_limite_corta ? ` (${t.fecha_limite_corta})` : ''}`}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                            <span style={{ fontSize: 10.5, fontWeight: 800, color: '#1E40AF', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                              <span>T{idx + 1} {t.fecha_limite_corta ? `· ${t.fecha_limite_corta}` : ''}</span>
+                              {isNewCol && (
+                                <span style={{ background: '#2563EB', color: '#FFFFFF', fontSize: 9, padding: '1px 4px', borderRadius: 4 }}>
+                                  NUEVA
+                                </span>
+                              )}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setColumnMenuTarget(t)}
+                              title="Editar columna, calificación en lote o eliminar"
+                              style={{
+                                background: '#E2E8F0', border: 'none', borderRadius: 4, padding: '2px 4px',
+                                cursor: 'pointer', color: '#334155', display: 'inline-flex', alignItems: 'center'
+                              }}
+                            >
+                              <MoreVertical size={12} />
+                            </button>
+                          </div>
+                          <div style={{
+                            fontSize: 11, fontWeight: 700, color: '#0F172A', textTransform: 'none', letterSpacing: 0,
+                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 2, textAlign: 'left'
+                          }}>
+                            {t.titulo}
+                          </div>
+                        </th>
+                      );
+                    })}
 
                     {tareasVisibles.length === 0 && (
                       <th style={{ ...thStyle, minWidth: 190, background: '#FFFBEB', color: '#92400E' }}>
@@ -2094,8 +2173,18 @@ export default function ListaExcelDocente({ onNavigate }) {
             onClose={() => setShowCreateColModal(false)}
             onCreated={async (res) => {
               setShowCreateColModal(false);
+              if (res?.tarea?.trimestre && trimestreFiltro !== 'todos' && String(res.tarea.trimestre) !== trimestreFiltro) {
+                setTrimestreFiltro('todos');
+              }
               await loadData(true);
-              showTempToast(res?.message || 'Columna agregada a la planilla.');
+              const newTaskId = res?.tarea?.tarea_id;
+              const firstEstId = estudiantesFiltrados[0]?.estudiante_id || estudiantesMateria[0]?.estudiante_id || null;
+              focusAndHighlightNewTask(newTaskId, firstEstId);
+              showTempToast(
+                res?.tarea?.titulo
+                  ? `✓ Columna "${res.tarea.titulo}" y sus celdas por estudiante fueron creadas automáticamente.`
+                  : (res?.message || 'Columna agregada a la planilla.')
+              );
             }}
           />
         </Modal>

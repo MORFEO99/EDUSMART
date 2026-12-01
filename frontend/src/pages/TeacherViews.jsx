@@ -716,7 +716,7 @@ function AddTemaModal({ materiaId, onClose, onCreated }) {
   );
 }
 
-export function TeacherTasksView({ onNavigate, onOpenCreate }) {
+export function TeacherTasksView({ onNavigate, onOpenCreate, refreshKey = 0 }) {
   // Tasks Data state (Gestión de Tareas Docentes)
   const [tasks, setTasks] = useState([]);
   const [loadingTasks, setLoadingTasks] = useState(true);
@@ -747,6 +747,12 @@ export function TeacherTasksView({ onNavigate, onOpenCreate }) {
       .catch(console.error)
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    if (refreshKey > 0) {
+      loadTasks();
+    }
+  }, [refreshKey]);
 
   // Filtered tasks — including hierarchy filters
   const filteredTasks = tasks.filter(t => {
@@ -1582,12 +1588,12 @@ export function CreateTaskForm({ onSuccess, onCancel }) {
     setLoading(true);
     setError('');
     try {
-      await teacherAPI.createTask({
+      const res = await teacherAPI.createTask({
         ...form,
         espacio_id: form.curso_id,
         rubrica: rubricaData
       });
-      onSuccess?.();
+      onSuccess?.(res);
     } catch (err) {
       setError(err.message || 'Error al crear la tarea.');
     } finally {

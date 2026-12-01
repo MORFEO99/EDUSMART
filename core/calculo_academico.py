@@ -1,4 +1,6 @@
+from datetime import datetime, time as dt_time
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime, parse_date
 from django.db import transaction
 from django.db.models import Q
 from .models import (
@@ -8,6 +10,30 @@ from .models import (
     BoletinVersion, EstudianteCurso, IntentoPracticaEstudiante,
     PracticaTema, Notificacion
 )
+
+
+def parse_fecha_limite_flexible(raw_fecha, default_today=False):
+    """Convierte cadenas YYYY-MM-DD o ISO/datetime-local en datetime aware."""
+    tz = timezone.get_current_timezone()
+    if not raw_fecha:
+        if not default_today:
+            return None
+        hoy = timezone.localdate()
+        return timezone.make_aware(datetime.combine(hoy, dt_time(23, 59, 59)), tz)
+
+    if isinstance(raw_fecha, datetime):
+        return timezone.make_aware(raw_fecha, tz) if timezone.is_naive(raw_fecha) else raw_fecha
+
+    raw_str = str(raw_fecha).strip()
+    dt = parse_datetime(raw_str)
+    if dt is not None:
+        return timezone.make_aware(dt, tz) if timezone.is_naive(dt) else dt
+
+    d = parse_date(raw_str[:10])
+    if d is not None:
+        return timezone.make_aware(datetime.combine(d, dt_time(23, 59, 59)), tz)
+
+    raise ValueError('Formato de fecha inválido. Use YYYY-MM-DD o YYYY-MM-DDTHH:MM.')
 
 
 def determinar_trimestre(fecha=None):

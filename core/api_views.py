@@ -47,6 +47,7 @@ from .calculo_academico import (
     calcular_resumen_academico_estudiante,
     recalcular_todo_estudiante,
     guardar_o_actualizar_calificacion,
+    parse_fecha_limite_flexible,
 )
 # MongoDB - Servicios de registro de actividad
 from .mongo_services import (
@@ -769,13 +770,22 @@ def api_tareas(request):
         descripcion = (data.get('descripcion') or '').strip()
         indicaciones = (data.get('indicaciones') or '').strip()
         puntaje_maximo = int(data.get('puntaje_maximo') or 100)
-        fecha_limite = data.get('fecha_limite')
+        raw_fecha = data.get('fecha_limite')
 
-        if not espacio_id or not titulo or not fecha_limite:
+        if not espacio_id or not titulo or not raw_fecha:
             return Response({'error': 'Por favor complete el espacio, título y fecha límite.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        espacio = get_object_or_404(Espacio, id=espacio_id, docente=user.perfil_docente)
+        try:
+            fecha_limite = parse_fecha_limite_flexible(raw_fecha)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
+        espacio = get_object_or_404(Espacio, id=espacio_id)
+        permiso_ok, err_msg = verificar_permiso_docente(user, espacio=espacio)
+        if not permiso_ok:
+            return Response({'error': err_msg}, status=status.HTTP_403_FORBIDDEN)
+
+        fecha_pub = min(timezone.now(), fecha_limite - timedelta(minutes=1))
         tarea = Tarea.objects.create(
             espacio=espacio,
             docente=user.perfil_docente,
@@ -783,6 +793,7 @@ def api_tareas(request):
             descripcion=descripcion,
             indicaciones=indicaciones,
             puntaje_maximo=puntaje_maximo,
+            fecha_publicacion=fecha_pub,
             fecha_limite=fecha_limite,
             estado='PUBLICADA'
         )
@@ -799,16 +810,33 @@ def api_tareas(request):
                 tamano=data.get('material_tamano', '1.5 MB')
             )
 
-        # Send notifications to enrolled students
+        # Notificar a estudiantes del espacio o curso vinculado sin duplicados
+        notified_ids = set()
         for miembro in espacio.miembros.select_related('estudiante__usuario'):
-            Notificacion.objects.create(
-                usuario=miembro.estudiante.usuario,
-                tipo='NUEVA_TAREA',
-                mensaje=f"Se publicó la tarea '{tarea.titulo}' en el espacio '{espacio.nombre}'. Fecha límite: {tarea.fecha_limite.strftime('%d/%m/%Y')}.",
-                espacio_id=espacio.id,
-                tarea_id=tarea.id
-            )
-            miembro.estudiante.actualizar_progreso()
+            est = miembro.estudiante
+            if est.id not in notified_ids:
+                notified_ids.add(est.id)
+                Notificacion.objects.create(
+                    usuario=est.usuario,
+                    tipo='NUEVA_TAREA',
+                    mensaje=f"Se publicó la tarea '{tarea.titulo}' en el espacio '{espacio.nombre}'. Fecha límite: {tarea.fecha_limite.strftime('%d/%m/%Y')}.",
+                    espacio_id=espacio.id,
+                    tarea_id=tarea.id
+                )
+                est.actualizar_progreso()
+
+        if espacio.curso_id:
+            for est in Estudiante.objects.filter(cursos_inscritos__curso_id=espacio.curso_id).select_related('usuario'):
+                if est.id not in notified_ids:
+                    notified_ids.add(est.id)
+                    Notificacion.objects.create(
+                        usuario=est.usuario,
+                        tipo='NUEVA_TAREA',
+                        mensaje=f"Se publicó la tarea '{tarea.titulo}' en el espacio '{espacio.nombre}'. Fecha límite: {tarea.fecha_limite.strftime('%d/%m/%Y')}.",
+                        espacio_id=espacio.id,
+                        tarea_id=tarea.id
+                    )
+                    est.actualizar_progreso()
 
         return Response({
             'message': f"Tarea '{tarea.titulo}' publicada correctamente.",

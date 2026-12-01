@@ -556,4 +556,41 @@ class PlanillaExcelDocenteTestCase(TestCase):
                 403,
             )
 
+    def test_external_task_creation_auto_generates_excel_column_and_cells(self):
+        self.client.force_login(self.user_doc)
+        espacio = Espacio.objects.create(
+            nombre='Física 5to B',
+            codigo='FIS5B',
+            docente=self.docente,
+            colegio=self.colegio,
+            curso=self.curso,
+            materia=self.materia,
+        )
+        MiembroEspacio.objects.create(espacio=espacio, estudiante=self.est1)
+        MiembroEspacio.objects.create(espacio=espacio, estudiante=self.est2)
+
+        fecha_str = (timezone.now() + timedelta(days=5)).isoformat()
+        res_t = self.client.post(
+            '/api/tareas/',
+            {
+                'espacio_id': espacio.id,
+                'titulo': 'Laboratorio Óptica',
+                'descripcion': 'Práctica guiada',
+                'fecha_limite': fecha_str,
+                'puntaje_maximo': 100,
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(res_t.status_code, 201)
+        new_id = res_t.json()['tarea']['id']
+
+        res_excel = self.client.get('/api/v2/docente/lista-excel/')
+        self.assertEqual(res_excel.status_code, 200)
+        mat_data = res_excel.json()['colegios'][0]['cursos'][0]['materias'][0]
+        self.assertIn(new_id, [t['tarea_id'] for t in mat_data['tareas']])
+        for est_row in mat_data['estudiantes']:
+            cell_ids = [c['tarea_id'] for c in est_row['calificaciones']]
+            self.assertIn(new_id, cell_ids)
+
+
 

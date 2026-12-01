@@ -1,7 +1,7 @@
 import random
 import string
 import uuid
-from datetime import datetime, time as dt_time, timedelta
+from datetime import timedelta
 import pandas as pd
 from urllib.parse import quote
 
@@ -14,7 +14,6 @@ from django.http import HttpResponse
 from .pdf_service import generate_course_gradebook_pdf
 from django.db import transaction
 from django.utils import timezone
-from django.utils.dateparse import parse_datetime, parse_date
 from django.db.models import Avg, Q
 
 from .models import (
@@ -28,6 +27,7 @@ from .calculo_academico import (
     guardar_o_actualizar_calificacion,
     recalcular_todo_estudiante,
     verificar_permiso_docente,
+    parse_fecha_limite_flexible,
 )
 from . import whatsapp_service
 from . import analisis_numerico
@@ -1062,13 +1062,18 @@ def api_crear_tarea_espacio(request, espacio_id):
 
     titulo = data.get('titulo','').strip()
 
-    fecha_limite = data.get('fecha_limite','')
+    raw_fecha = data.get('fecha_limite','')
 
-    if not titulo or not fecha_limite:
+    if not titulo or not raw_fecha:
 
         return Response({'error': 'titulo y fecha_limite son obligatorios'}, status=400)
 
-    
+    try:
+        fecha_limite_dt = parse_fecha_limite_flexible(raw_fecha)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=400)
+
+    fecha_pub = min(timezone.now(), fecha_limite_dt - timedelta(minutes=1))
 
     tarea = Tarea.objects.create(
 
@@ -1080,7 +1085,9 @@ def api_crear_tarea_espacio(request, espacio_id):
 
         puntaje_maximo=int(data.get('puntaje_maximo',100)),
 
-        fecha_limite=fecha_limite, estado='PUBLICADA'
+        fecha_publicacion=fecha_pub,
+
+        fecha_limite=fecha_limite_dt, estado='PUBLICADA'
 
     )
 
@@ -1888,23 +1895,6 @@ def api_lista_excel_docente(request):
 # PLANILLA PEDAGÓGICA TIPO EXCEL (CREACIÓN DE COLUMNAS Y REGISTRO AUTÓNOMO)
 # ==============================================================================
 
-def _parse_fecha_limite_planilla(raw_fecha):
-    tz = timezone.get_current_timezone()
-    if not raw_fecha:
-        hoy = timezone.localdate()
-        return timezone.make_aware(datetime.combine(hoy, dt_time(23, 59, 59)), tz)
-
-    raw_str = str(raw_fecha).strip()
-    dt = parse_datetime(raw_str)
-    if dt is not None:
-        return timezone.make_aware(dt, tz) if timezone.is_naive(dt) else dt
-
-    d = parse_date(raw_str[:10])
-    if d is not None:
-        return timezone.make_aware(datetime.combine(d, dt_time(23, 59, 59)), tz)
-
-    raise ValueError('Formato de fecha inválido. Use YYYY-MM-DD.')
-
 
 def _obtener_o_crear_espacio_materia(user, materia_id=None, espacio_id=None):
     docente = user.perfil_docente
@@ -2110,7 +2100,7 @@ def api_planilla_crear_tarea(request):
         return Response({'error': 'Puntaje máximo inválido.'}, status=status.HTTP_400_BAD_REQUEST)
 
     try:
-        fecha_limite = _parse_fecha_limite_planilla(data.get('fecha_limite'))
+        fecha_limite = parse_fecha_limite_flexible(data.get('fecha_limite'), default_today=True)
     except ValueError as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -2185,7 +2175,7 @@ def api_planilla_gestionar_tarea(request, tarea_id):
                 return Response({'error': 'Puntaje máximo inválido.'}, status=status.HTTP_400_BAD_REQUEST)
         if 'fecha_limite' in data and data.get('fecha_limite'):
             try:
-                nueva_fecha = _parse_fecha_limite_planilla(data.get('fecha_limite'))
+                nueva_fecha = parse_fecha_limite_flexible(data.get('fecha_limite'))
             except ValueError as exc:
                 return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
             tarea.fecha_limite = nueva_fecha
