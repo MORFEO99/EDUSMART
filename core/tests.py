@@ -895,6 +895,50 @@ class AIDocumentQuizGenerationTestCase(TestCase):
         self.assertEqual(res_esp2.status_code, 200)
         self.assertIn(practica_id, [p['id'] for p in res_esp2.json()['practicas_espacio']])
 
+    def test_heavy_or_timed_out_pdf_does_not_hang_topic_creation(self):
+        import subprocess
+        from unittest.mock import patch
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        self.client.force_login(self.user_doc)
+        pdf_corrupt = SimpleUploadedFile('34363.pdf', b'%PDF-1.4\ncorrupt', content_type='application/pdf')
+
+        # 1) PDF inválido/escaneado sin texto no bloquea ni rompe el endpoint
+        res = self.client.post(
+            f'/api/v2/materias/{self.materia.id}/temas/',
+            {
+                'titulo': 'Tema PDF Sin Texto',
+                'unidad': 'Unidad 2',
+                'descripcion': 'Contenido de respaldo escolar sobre cinemática.',
+                'estado': 'EN_PROGRESO',
+                'auto_generar_ia': 'true',
+                'archivo': pdf_corrupt,
+            },
+        )
+        self.assertEqual(res.status_code, 201)
+        body = res.json()
+        self.assertTrue(body['archivo_sin_texto'])
+        self.assertTrue(body['tiene_practica'])
+        self.assertGreaterEqual(body['practica_total_preguntas'], 5)
+
+        # 2) Simular TimeoutExpired en subproceso PDF: el request responde igual sin colgarse
+        pdf_lento = SimpleUploadedFile('pesado.pdf', b'%PDF-1.4\nheavy', content_type='application/pdf')
+        with patch('core.ai_practice_service.subprocess.run', side_effect=subprocess.TimeoutExpired(cmd='pypdf', timeout=6)):
+            res_to = self.client.post(
+                f'/api/v2/materias/{self.materia.id}/temas/',
+                {
+                    'titulo': 'Tema PDF Pesado',
+                    'unidad': 'Unidad 3',
+                    'descripcion': 'Resumen de movimiento uniforme.',
+                    'estado': 'EN_PROGRESO',
+                    'auto_generar_ia': 'true',
+                    'archivo': pdf_lento,
+                },
+            )
+        self.assertEqual(res_to.status_code, 201)
+        self.assertTrue(res_to.json()['archivo_sin_texto'])
+        self.assertTrue(res_to.json()['tiene_practica'])
+
 
 
 

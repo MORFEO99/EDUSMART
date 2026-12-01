@@ -2359,20 +2359,22 @@ def _notificar_estudiantes_evaluacion_ia(tema, espacio=None):
             .values_list('estudiante__usuario_id', flat=True)
         )
 
-    for uid in uids:
-        if not uid:
-            continue
+    notifs = [
+        Notificacion(
+            usuario_id=uid,
+            mensaje=f"✨ Nueva evaluación con IA publicada en {tema.materia.nombre}: '{tema.titulo}'. Ya disponible en tus Evaluaciones IA.",
+            tipo='AVISO_NUEVO',
+            espacio_id=esp_id,
+            leida=False,
+        )
+        for uid in uids if uid
+    ]
+    if notifs:
         try:
-            Notificacion.objects.create(
-                usuario_id=uid,
-                mensaje=f"✨ Nueva evaluación con IA publicada en {tema.materia.nombre}: '{tema.titulo}'. Ya disponible en tus Evaluaciones IA.",
-                tipo='AVISO_NUEVO',
-                espacio_id=esp_id,
-                leida=False
-            )
+            Notificacion.objects.bulk_create(notifs, ignore_conflicts=True)
         except Exception:
             pass
-    return len(uids)
+    return len(notifs)
 
 
 def _auto_generar_evaluacion_ia(tema, docente, espacio=None, force_regenerate=False, contenido_extra=''):

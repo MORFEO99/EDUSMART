@@ -608,10 +608,18 @@ function AddTemaModal({ materiaId, onClose, onCreated }) {
   const [error, setError] = useState('');
 
   const esDocAntiguo = archivo && archivo.name.toLowerCase().endsWith('.doc') && !archivo.name.toLowerCase().endsWith('.docx');
+  const formatSize = (bytes) => {
+    if (!bytes) return '';
+    return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!form.titulo.trim()) { setError('El Título es obligatorio.'); return; }
+    if (archivo && archivo.size > 15 * 1024 * 1024) {
+      setError('El archivo supera 15 MB. Sube un PDF/Word más liviano (< 15 MB) para evitar cortes de red.');
+      return;
+    }
     setLoading(true); setError('');
     try {
       let payload = form;
@@ -696,16 +704,24 @@ function AddTemaModal({ materiaId, onClose, onCreated }) {
             className="form-control"
             onChange={e => {
               const file = e.target.files?.[0] || null;
+              setError('');
               setArchivo(file);
-              if (file) setGenerarIa(true);
+              if (file) {
+                if (file.size > 15 * 1024 * 1024) {
+                  setError('El archivo supera 15 MB. Comprime el PDF o usa un archivo .docx/.txt.');
+                }
+                setGenerarIa(true);
+              }
             }}
             style={{ padding: '6px 10px', fontSize: 12 }}
           />
           {archivo && (
-            <div style={{ fontSize: 11, color: esDocAntiguo ? '#B45309' : '#059669', marginTop: 4, fontWeight: 600 }}>
-              {esDocAntiguo
-                ? `⚠ Archivo .doc antiguo seleccionado (${archivo.name}). Se recomienda guardar como .docx o .pdf para extraer todo el texto.`
-                : `✓ Archivo listo para analizar con IA: ${archivo.name}`}
+            <div style={{ fontSize: 11, color: archivo.size > 15 * 1024 * 1024 ? '#DC2626' : esDocAntiguo ? '#B45309' : '#059669', marginTop: 4, fontWeight: 600 }}>
+              {archivo.size > 15 * 1024 * 1024
+                ? `✕ Archivo demasiado grande (${formatSize(archivo.size)}). Máximo recomendado: 15 MB.`
+                : esDocAntiguo
+                  ? `⚠ Archivo .doc antiguo seleccionado (${archivo.name}, ${formatSize(archivo.size)}). Se recomienda guardar como .docx o .pdf para extraer todo el texto.`
+                  : `✓ Archivo listo para analizar con IA: ${archivo.name} (${formatSize(archivo.size)})`}
             </div>
           )}
         </div>
@@ -1698,8 +1714,10 @@ export function TeacherEvaluacionesIAView({ onNavigate }) {
                 style={{ padding: '6px 10px', fontSize: 12 }}
               />
               {uploadDocFile && (
-                <div style={{ fontSize: 11, color: '#059669', marginTop: 4, fontWeight: 600 }}>
-                  ✓ Seleccionado: {uploadDocFile.name}
+                <div style={{ fontSize: 11, color: uploadDocFile.size > 15 * 1024 * 1024 ? '#DC2626' : '#059669', marginTop: 4, fontWeight: 600 }}>
+                  {uploadDocFile.size > 15 * 1024 * 1024
+                    ? `✕ Archivo demasiado grande (${(uploadDocFile.size / (1024 * 1024)).toFixed(1)} MB). Máximo 15 MB.`
+                    : `✓ Seleccionado: ${uploadDocFile.name} (${uploadDocFile.size >= 1024 * 1024 ? `${(uploadDocFile.size / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(uploadDocFile.size / 1024))} KB`})`}
                 </div>
               )}
             </div>
@@ -1723,7 +1741,7 @@ export function TeacherEvaluacionesIAView({ onNavigate }) {
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
               <button type="button" className="btn btn-secondary" onClick={() => setUploadDocTema(null)}>Cancelar</button>
-              <button type="submit" className="btn btn-primary" disabled={uploadingDoc || !uploadDocFile} style={{ background: '#4338CA' }}>
+              <button type="submit" className="btn btn-primary" disabled={uploadingDoc || !uploadDocFile || uploadDocFile.size > 15 * 1024 * 1024} style={{ background: '#4338CA' }}>
                 <Sparkles size={14} /> {uploadingDoc ? 'Procesando documento...' : 'Generar Cuestionario desde Doc'}
               </button>
             </div>

@@ -10,11 +10,12 @@ function getCsrfToken() {
 }
 
 const apiFetch = async (url, options = {}) => {
-  const method = (options.method || 'GET').toUpperCase();
-  const headers = { ...options.headers };
+  const { timeoutMs, ...fetchOptions } = options;
+  const method = (fetchOptions.method || 'GET').toUpperCase();
+  const headers = { ...fetchOptions.headers };
 
   // Set default JSON content-type if not FormData
-  if (!(options.body instanceof FormData) && !headers['Content-Type']) {
+  if (!(fetchOptions.body instanceof FormData) && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
   }
 
@@ -23,16 +24,37 @@ const apiFetch = async (url, options = {}) => {
     if (csrf) headers['X-CSRFToken'] = csrf;
   }
 
-  const res = await fetch(`${API_BASE}${url}`, {
-    credentials: 'include',
-    ...options,
-    headers,
-  });
+  const resolvedTimeout = timeoutMs ?? (fetchOptions.body instanceof FormData ? 40000 : 25000);
+  const controller = !fetchOptions.signal && typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timerId = controller ? setTimeout(() => controller.abort(), resolvedTimeout) : null;
+
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${url}`, {
+      credentials: 'include',
+      ...fetchOptions,
+      headers,
+      signal: fetchOptions.signal || controller?.signal,
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error('Tiempo de espera agotado al procesar el archivo o conectar con el servidor. Si es un PDF pesado (>10 MB), intenta con un archivo más liviano, .docx o .txt.');
+    }
+    throw new Error('No se pudo conectar con el servidor. Verifica tu conexión e inténtalo nuevamente.');
+  } finally {
+    if (timerId) clearTimeout(timerId);
+  }
 
   let data;
   try {
     data = await res.json();
   } catch {
+    if (res.status === 413) {
+      throw new Error('El archivo excede el tamaño máximo permitido por el servidor (413).');
+    }
+    if (res.status === 502 || res.status === 504) {
+      throw new Error(`El servidor tardó demasiado procesando el archivo (${res.status}). Intenta con un PDF más liviano (<10 MB), .docx o .txt.`);
+    }
     throw new Error(`Error de comunicación con el servidor (${res.status})`);
   }
 

@@ -1,8 +1,12 @@
 import os
+import sys
+import time
 import json
 import re
 import hashlib
 import zipfile
+import tempfile
+import subprocess
 import xml.etree.ElementTree as ET
 import requests
 from django.conf import settings
@@ -12,6 +16,82 @@ def get_gemini_api_key():
 
 def get_openai_api_key():
     return getattr(settings, 'OPENAI_API_KEY', '') or os.environ.get('OPENAI_API_KEY', '')
+
+
+_PDF_SUBPROCESS_SCRIPT = """
+import sys, time
+from pypdf import PdfReader
+path, max_chars, max_pages = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+t0 = time.monotonic()
+out = []
+total = 0
+reader = PdfReader(path, strict=False)
+for page in reader.pages[:max_pages]:
+    if time.monotonic() - t0 > 4.5:
+        break
+    try:
+        txt = page.extract_text() or ''
+    except Exception:
+        txt = ''
+    if txt.strip():
+        out.append(txt.strip())
+        total += len(txt)
+        if total >= max_chars:
+            break
+sys.stdout.write('\\n'.join(out)[:max_chars])
+"""
+
+
+def _extract_pdf_text_isolated(uploaded_file, max_chars=8000, max_pages=6, timeout_sec=6.0):
+    """
+    Extrae texto de un PDF en un subproceso acotado en páginas, caracteres y tiempo
+    para evitar cuelgues o picos de RAM en documentos pesados o corruptos.
+    """
+    size = getattr(uploaded_file, 'size', None)
+    if size and size > 15 * 1024 * 1024:
+        print(f"[Doc Extractor] PDF demasiado grande ({size} bytes), omitiendo lectura profunda.")
+        return ''
+
+    tmp_path = None
+    try:
+        if hasattr(uploaded_file, 'seek'):
+            uploaded_file.seek(0)
+        with tempfile.NamedTemporaryFile(suffix='.pdf', delete=False) as tmp:
+            tmp_path = tmp.name
+            if hasattr(uploaded_file, 'chunks'):
+                for chunk in uploaded_file.chunks():
+                    tmp.write(chunk)
+            else:
+                tmp.write(uploaded_file.read())
+
+        proc = subprocess.run(
+            [sys.executable, '-c', _PDF_SUBPROCESS_SCRIPT, tmp_path, str(max_chars), str(max_pages)],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='ignore',
+            timeout=timeout_sec,
+        )
+        if proc.returncode == 0 and proc.stdout:
+            return proc.stdout.strip()
+        if proc.stderr:
+            print(f"[Doc Extractor] Subproceso PDF stderr: {proc.stderr[:250]}")
+    except subprocess.TimeoutExpired:
+        print("[Doc Extractor] Tiempo agotado extrayendo PDF pesado; se usará título/descripción.")
+    except Exception as e:
+        print(f"[Doc Extractor] Error en subproceso PDF: {e}")
+    finally:
+        if hasattr(uploaded_file, 'seek'):
+            try:
+                uploaded_file.seek(0)
+            except Exception:
+                pass
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
+    return ''
 
 
 def extract_text_from_uploaded_file(uploaded_file, max_chars=8000):
@@ -27,12 +107,9 @@ def extract_text_from_uploaded_file(uploaded_file, max_chars=8000):
         if hasattr(uploaded_file, 'seek'):
             uploaded_file.seek(0)
         if name.endswith('.pdf'):
-            from pypdf import PdfReader
-            reader = PdfReader(uploaded_file)
-            for page in reader.pages[:20]:
-                txt = page.extract_text() or ''
-                if txt.strip():
-                    extracted.append(txt.strip())
+            pdf_text = _extract_pdf_text_isolated(uploaded_file, max_chars=max_chars)
+            if pdf_text:
+                extracted.append(pdf_text)
         elif name.endswith('.docx'):
             from docx import Document
             doc = Document(uploaded_file)
@@ -202,15 +279,19 @@ Estructura JSON:
 """
 
     headers = {'Content-Type': 'application/json'}
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"}
-    }
+    base_gen_cfg = {"temperature": 0.3, "responseMimeType": "application/json"}
 
     last_err = None
-    for model_name in ('gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'):
+    for model_name in ('gemini-2.5-flash', 'gemini-2.0-flash'):
+        gen_cfg = dict(base_gen_cfg)
+        if model_name.startswith('gemini-2.5'):
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": gen_cfg,
+        }
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
-        resp = requests.post(url, headers=headers, json=payload, timeout=25)
+        resp = requests.post(url, headers=headers, json=payload, timeout=9)
         if resp.status_code == 200:
             data = resp.json()
             raw_text = data['candidates'][0]['content']['parts'][0]['text'].strip()
@@ -240,7 +321,7 @@ def _call_openai_api(api_key, materia, tema, descripcion, cantidad, dificultad):
         "response_format": {"type": "json_object"},
         "temperature": 0.3
     }
-    resp = requests.post(url, headers=headers, json=payload, timeout=20)
+    resp = requests.post(url, headers=headers, json=payload, timeout=9)
     if resp.status_code == 200:
         content = resp.json()['choices'][0]['message']['content']
         return json.loads(content)

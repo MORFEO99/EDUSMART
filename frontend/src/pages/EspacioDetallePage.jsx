@@ -5,7 +5,7 @@ import {
   Calendar, FileText, Eye, EyeOff, BarChart2, Plus, X,
   Upload, Send, Check, Target, Sparkles, MessageSquare, Calculator, Play, AlertTriangle
 } from 'lucide-react';
-import { Loading, EmptyState, Modal } from '../components';
+import { Loading, EmptyState, Modal, Alert } from '../components';
 import { getNoteColor } from '../utils';
 import { GradeSubmissionModal } from './TeacherViews';
 import { SubmitTaskForm } from './MyTasks';
@@ -321,6 +321,8 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
   const [practicaActiva, setPracticaActiva] = useState(null);
   const [generandoTemaId, setGenerandoTemaId] = useState(null);
   const [contentToast, setContentToast] = useState(null);
+  const [submittingModal, setSubmittingModal] = useState(false);
+  const [modalError, setModalError] = useState('');
 
   const showToastBanner = (text, type = 'success', ms = 8000) => {
     setContentToast({ text, type });
@@ -1170,10 +1172,16 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
 
       {/* Teacher: Agregar Tema Avanzado Modal */}
       {showAddTema && (
-        <Modal open={true} onClose={() => setShowAddTema(false)} title="Registrar Tema y Generar Evaluación IA">
+        <Modal open={true} onClose={() => { if (!submittingModal) { setShowAddTema(false); setModalError(''); } }} title="Registrar Tema y Generar Evaluación IA">
           <form onSubmit={async (e) => {
             e.preventDefault();
             if (!formTema.titulo.trim() || !espacio?.materia_id) return;
+            if (archivoTema && archivoTema.size > 15 * 1024 * 1024) {
+              setModalError('El archivo supera 15 MB. Sube un PDF/Word más liviano (< 15 MB).');
+              return;
+            }
+            setSubmittingModal(true);
+            setModalError('');
             try {
               const autoGen = formTema.auto_generar_ia ?? (formTema.estado === 'COMPLETADO' || !!archivoTema);
               let payload = { ...formTema, auto_generar_ia: autoGen };
@@ -1200,9 +1208,12 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
               }
               loadData();
             } catch (err) {
-              showToastBanner(err.message || 'Error guardando tema.', 'error');
+              setModalError(err.message || 'Error guardando tema.');
+            } finally {
+              setSubmittingModal(false);
             }
           }}>
+            {modalError && <Alert type="error" onClose={() => setModalError('')}>{modalError}</Alert>}
             <div className="form-group">
               <label className="form-label">Unidad / Bloque</label>
               <input className="form-control" placeholder="Ej: Unidad 3: Dinámica" value={formTema.unidad} onChange={e => setFormTema(p => ({ ...p, unidad: e.target.value }))} />
@@ -1219,14 +1230,17 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
                 className="form-control"
                 onChange={e => {
                   const f = e.target.files?.[0] || null;
+                  setModalError('');
                   setArchivoTema(f);
                   if (f) setFormTema(p => ({ ...p, auto_generar_ia: true }));
                 }}
                 style={{ padding: '6px 10px', fontSize: 12 }}
               />
               {archivoTema && (
-                <div style={{ fontSize: 11, color: '#059669', marginTop: 4, fontWeight: 600 }}>
-                  ✓ Archivo listo: {archivoTema.name}
+                <div style={{ fontSize: 11, color: archivoTema.size > 15 * 1024 * 1024 ? '#DC2626' : '#059669', marginTop: 4, fontWeight: 600 }}>
+                  {archivoTema.size > 15 * 1024 * 1024
+                    ? `✕ Archivo demasiado grande (${(archivoTema.size / (1024 * 1024)).toFixed(1)} MB). Máximo 15 MB.`
+                    : `✓ Archivo listo: ${archivoTema.name}`}
                 </div>
               )}
             </div>
@@ -1251,8 +1265,10 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
               Generar y publicar cuestionario IA automáticamente para los estudiantes
             </label>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
-              <button type="button" className="btn btn-secondary" onClick={() => setShowAddTema(false)}>Cancelar</button>
-              <button type="submit" className="btn btn-primary" style={{ background: '#1E3A8A' }}>Guardar Tema</button>
+              <button type="button" className="btn btn-secondary" disabled={submittingModal} onClick={() => { setShowAddTema(false); setModalError(''); }}>Cancelar</button>
+              <button type="submit" className="btn btn-primary" disabled={submittingModal} style={{ background: '#1E3A8A' }}>
+                {submittingModal ? 'Analizando y generando...' : 'Guardar Tema'}
+              </button>
             </div>
           </form>
         </Modal>
@@ -1260,10 +1276,16 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
 
       {/* Teacher: Subir Contenido / Material Modal */}
       {showAddRecurso && (
-        <Modal open={true} onClose={() => setShowAddRecurso(false)} title="Subir Contenido (Word / PDF) y Generar Evaluación IA">
+        <Modal open={true} onClose={() => { if (!submittingModal) { setShowAddRecurso(false); setModalError(''); } }} title="Subir Contenido (Word / PDF) y Generar Evaluación IA">
           <form onSubmit={async (e) => {
             e.preventDefault();
             if (!formRecurso.titulo.trim()) return;
+            if (archivoRecurso && archivoRecurso.size > 15 * 1024 * 1024) {
+              setModalError('El archivo supera 15 MB. Sube un PDF/Word más liviano (< 15 MB).');
+              return;
+            }
+            setSubmittingModal(true);
+            setModalError('');
             try {
               let payload = formRecurso;
               if (archivoRecurso) {
@@ -1289,19 +1311,24 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
               }
               loadData();
             } catch (err) {
-              showToastBanner(err.message || 'Error publicando contenido.', 'error');
+              setModalError(err.message || 'Error publicando contenido.');
+            } finally {
+              setSubmittingModal(false);
             }
           }}>
+            {modalError && <Alert type="error" onClose={() => setModalError('')}>{modalError}</Alert>}
             <div className="form-group">
               <label className="form-label">Título del Contenido <span className="required">*</span></label>
               <input className="form-control" placeholder="Ej: Guía de Ejercicios Resueltos" value={formRecurso.titulo} onChange={e => setFormRecurso(p => ({ ...p, titulo: e.target.value }))} required />
             </div>
             <div className="form-group">
               <label className="form-label">Subir Archivo Word (.docx) o PDF (.pdf)</label>
-              <input type="file" accept=".pdf,.doc,.docx,.txt" className="form-control" onChange={e => setArchivoRecurso(e.target.files?.[0] || null)} style={{ padding: '6px 10px', fontSize: 12 }} />
+              <input type="file" accept=".pdf,.doc,.docx,.txt" className="form-control" onChange={e => { setModalError(''); setArchivoRecurso(e.target.files?.[0] || null); }} style={{ padding: '6px 10px', fontSize: 12 }} />
               {archivoRecurso && (
-                <div style={{ fontSize: 11, color: '#059669', marginTop: 4, fontWeight: 600 }}>
-                  ✓ Documento seleccionado: {archivoRecurso.name}
+                <div style={{ fontSize: 11, color: archivoRecurso.size > 15 * 1024 * 1024 ? '#DC2626' : '#059669', marginTop: 4, fontWeight: 600 }}>
+                  {archivoRecurso.size > 15 * 1024 * 1024
+                    ? `✕ Archivo demasiado grande (${(archivoRecurso.size / (1024 * 1024)).toFixed(1)} MB). Máximo 15 MB.`
+                    : `✓ Documento seleccionado: ${archivoRecurso.name}`}
                 </div>
               )}
             </div>
@@ -1322,8 +1349,10 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
               Marcar como terminado y generar evaluación IA automáticamente para el estudiante
             </label>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
-              <button type="button" className="btn btn-secondary" onClick={() => setShowAddRecurso(false)}>Cancelar</button>
-              <button type="submit" className="btn btn-primary" style={{ background: '#059669' }}>Publicar Contenido</button>
+              <button type="button" className="btn btn-secondary" disabled={submittingModal} onClick={() => { setShowAddRecurso(false); setModalError(''); }}>Cancelar</button>
+              <button type="submit" className="btn btn-primary" disabled={submittingModal} style={{ background: '#059669' }}>
+                {submittingModal ? 'Subiendo y generando...' : 'Publicar Contenido'}
+              </button>
             </div>
           </form>
         </Modal>
