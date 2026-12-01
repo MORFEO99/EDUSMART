@@ -279,7 +279,7 @@ export default function StudentGradesView() {
       {/* Modal limpio de detalle al hacer clic en una nota */}
       {modalDetail && (
         <Modal
-          isOpen={!!modalDetail}
+          open={!!modalDetail}
           onClose={() => setModalDetail(null)}
           title={`${modalDetail.materia} — ${modalDetail.categoria}`}
         >

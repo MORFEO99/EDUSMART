@@ -1239,6 +1239,7 @@ def api_modificar_calificacion_actividad(request):
         retroalimentacion=retro_comentario,
         motivo=motivo,
         actualizar_retro=actualizar_retro,
+        es_edicion=True,
         notify=True,
     )
 

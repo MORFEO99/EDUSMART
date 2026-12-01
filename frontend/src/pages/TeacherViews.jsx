@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   ClipboardList, Plus, InboxIcon, Award, Users, BarChart2,
   Clock, CheckCircle, Search, Filter, Eye, Download, ChevronRight,
@@ -6,12 +6,19 @@ import {
   BookOpen, CheckSquare, Square, Layers, Trash2, Edit3, X, TrendingUp,
   ChevronDown, ChevronUp, RefreshCw, EyeOff, Bell, ExternalLink, RotateCcw,
   Check, FileText, School, GraduationCap, Sparkles, Calculator, Target, Activity,
-  ArrowUpRight, ArrowDownRight, History, Edit, FileCheck, CheckCheck
+  ArrowUpRight, ArrowDownRight, History, Edit, FileCheck, CheckCheck, Compass
 } from 'lucide-react';
 import apiFetch, { teacherAPI, commonAPI, topicTrackerAPI, aiPracticeAPI, analisisNumericoAPI } from '../api';
 import { Loading, EmptyState, Modal, Alert, ProgressBar, StatCard, MiniBarChart } from '../components';
 import { formatDate, formatDateTime, getNoteColor, getPriorityBadge, getTaskBadge } from '../utils';
 import RubricaEditor from '../components/RubricaEditor';
+
+function getCurrentTrimestre() {
+  const m = new Date().getMonth() + 1;
+  if (m <= 5) return '1';
+  if (m <= 8) return '2';
+  return '3';
+}
 
 // ============================================================
 // MODAL: GRADE SUBMISSION (CALIFICAR ENTREGA)
@@ -795,9 +802,6 @@ export function TeacherTasksView({ onNavigate, onOpenCreate }) {
           setFilterColegioId(String(colId));
           setFilterCursoId(String(curId));
           setFilterMateriaId(String(matId));
-          setSelectedColegioId(colId);
-          setSelectedCursoId(curId);
-          setSelectedMateriaId(matId);
         }}
       />
       <div className="page-container" style={{ flex: 1, minWidth: 320, display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -2498,6 +2502,7 @@ function ModalAnaliticaEstudiante({ student, onClose }) {
 
   const loadData = (evalParam = null) => {
     setLoading(true);
+    setError('');
     const params = evalParam !== null ? { x_eval: evalParam } : {};
     analisisNumericoAPI.estudianteAnalisis(student.id, params)
       .then(res => setData(res))
@@ -2529,8 +2534,8 @@ function ModalAnaliticaEstudiante({ student, onClose }) {
         </div>
         <div style={{ textAlign: 'right' }}>
           <div style={{ fontSize: 11, color: '#64748B' }}>Promedio Oficial</div>
-          <div style={{ fontSize: 20, fontWeight: 800, color: getNoteColor(student.promedio) }}>
-            {student.promedio}/100
+          <div style={{ fontSize: 20, fontWeight: 800, color: getNoteColor(student.promedio ?? 0) }}>
+            {student.promedio ?? 0}/100
           </div>
         </div>
       </div>
@@ -2642,7 +2647,7 @@ function ModalAnaliticaEstudiante({ student, onClose }) {
                 <Sparkles size={15} /> 3. Extrapolación de Rendimiento Acotada [0, 100]
               </div>
               <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-                {extrap.proyecciones.map((p, i) => (
+                {(Array.isArray(extrap.proyecciones) ? extrap.proyecciones : []).map((p, i) => (
                   <div key={i} style={{ background: '#FFFFFF', padding: '8px 12px', borderRadius: 6, border: '1px solid #E2E8F0', flex: 1, minWidth: 160 }}>
                     <div style={{ fontSize: 11, color: '#64748B' }}>Periodo Futuro (x = {p.periodo_evaluacion})</div>
                     <div style={{ fontSize: 15, fontWeight: 800, color: getNoteColor(p.calificacion_proyectada), marginTop: 2 }}>
@@ -2714,33 +2719,53 @@ function ModalAnaliticaEstudiante({ student, onClose }) {
 function useDocenteEstructura({ allowAllMaterias = false } = {}) {
   const [colegios, setColegios] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [selectedColegioId, setSelectedColegioId] = useState('');
   const [selectedCursoId, setSelectedCursoId] = useState('');
   const [selectedMateriaId, setSelectedMateriaId] = useState('');
+  const selectionRef = useRef({ col: '', cur: '', mat: '' });
 
   useEffect(() => {
+    selectionRef.current = { col: selectedColegioId, cur: selectedCursoId, mat: selectedMateriaId };
+  }, [selectedColegioId, selectedCursoId, selectedMateriaId]);
+
+  const loadEstructura = useCallback(() => {
     setLoading(true);
-    apiFetch('/api/v2/docente/lista-excel/')
+    setError('');
+    return apiFetch('/api/v2/docente/lista-excel/')
       .then(res => {
-        const cols = res?.colegios || [];
+        const cols = Array.isArray(res?.colegios) ? res.colegios : [];
         setColegios(cols);
         if (cols.length > 0) {
-          const pref = cols.find(c => (c.colegio_nombre || '').includes('Simón Bolívar')) || cols[0];
-          setSelectedColegioId(String(pref.colegio_id));
-          if (pref.cursos?.length > 0) {
-            const firstCur = pref.cursos[0];
-            setSelectedCursoId(String(firstCur.curso_id));
-            if (allowAllMaterias) {
+          const { col, cur, mat } = selectionRef.current;
+          const activeCol = cols.find(c => String(c.colegio_id) === String(col))
+            || cols.find(c => (c.colegio_nombre || '').includes('Simón Bolívar'))
+            || cols[0];
+          setSelectedColegioId(String(activeCol.colegio_id));
+          const cursos = activeCol.cursos || [];
+          if (cursos.length > 0) {
+            const activeCur = cursos.find(cu => String(cu.curso_id) === String(cur)) || cursos[0];
+            setSelectedCursoId(String(activeCur.curso_id));
+            const materias = activeCur.materias || [];
+            if (allowAllMaterias && (!mat || mat === 'TODAS')) {
               setSelectedMateriaId('TODAS');
-            } else if (firstCur.materias?.length > 0) {
-              setSelectedMateriaId(String(firstCur.materias[0].materia_id));
+            } else if (materias.length > 0) {
+              const activeMat = materias.find(m => String(m.materia_id) === String(mat)) || materias[0];
+              setSelectedMateriaId(String(activeMat.materia_id));
             }
           }
         }
       })
-      .catch(console.error)
+      .catch(err => {
+        console.error(err);
+        setError(err?.message || 'Error al cargar la estructura académica.');
+      })
       .finally(() => setLoading(false));
   }, [allowAllMaterias]);
+
+  useEffect(() => {
+    loadEstructura();
+  }, [loadEstructura]);
 
   const colegioActual = useMemo(
     () => colegios.find(c => String(c.colegio_id) === String(selectedColegioId)) || colegios[0] || null,
@@ -2797,9 +2822,9 @@ function useDocenteEstructura({ allowAllMaterias = false } = {}) {
 
   const mapStudent = useCallback((est, cur, matNombre = '') => ({
     id: est.estudiante_id,
-    nombre_completo: est.nombre || 'Estudiante',
-    matricula: est.ru || `RU-${est.estudiante_id}`,
-    email: est.email || '',
+    nombre_completo: String(est.nombre || 'Estudiante'),
+    matricula: String(est.ru || `RU-${est.estudiante_id}`),
+    email: String(est.email || ''),
     grado: cur?.grado || cur?.curso_nombre || '',
     paralelo: cur?.paralelo || '',
     materia_nombre: matNombre,
@@ -2843,7 +2868,9 @@ function useDocenteEstructura({ allowAllMaterias = false } = {}) {
     onSelectMateria,
     selectCombo,
     students,
-    loading
+    loading,
+    error,
+    reload: loadEstructura
   };
 }
 
@@ -3039,7 +3066,7 @@ export function TeacherGradebookView({ onNavigate }) {
   const {
     colegios, colegioActual, cursoActual, materiaActual,
     selectedMateriaId, selectCombo,
-    students, loading
+    students, loading, error: estructuraError, reload
   } = useDocenteEstructura();
 
   const [search, setSearch] = useState('');
@@ -3080,8 +3107,8 @@ export function TeacherGradebookView({ onNavigate }) {
 
   const filtered = students.filter(s =>
     !search ||
-    s.nombre_completo.toLowerCase().includes(search.toLowerCase()) ||
-    s.matricula.toLowerCase().includes(search.toLowerCase())
+    String(s.nombre_completo || '').toLowerCase().includes(search.toLowerCase()) ||
+    String(s.matricula || '').toLowerCase().includes(search.toLowerCase())
   );
 
   return (
@@ -3154,6 +3181,17 @@ export function TeacherGradebookView({ onNavigate }) {
             )}
           </div>
         </div>
+
+        {estructuraError && (
+          <Alert type="error">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+              <span>{estructuraError}</span>
+              <button className="btn btn-secondary btn-sm" onClick={reload}>
+                Reintentar
+              </button>
+            </div>
+          </Alert>
+        )}
 
         {loading ? (
         <Loading text="Cargando calificaciones de la materia..." />
@@ -3297,7 +3335,8 @@ export function TeacherGradebookView({ onNavigate }) {
             cursoActual={cursoActual}
             onClose={() => setGradesStudent(null)}
             onSuccess={() => {
-              selectCombo(colegioActual?.id, cursoActual?.curso_id, materiaActual?.materia_id);
+              selectCombo(colegioActual?.colegio_id, cursoActual?.curso_id, materiaActual?.materia_id);
+              reload();
             }}
           />
         </Modal>
@@ -3315,7 +3354,8 @@ export function TeacherGradebookView({ onNavigate }) {
             cursoActual={cursoActual}
             onClose={() => setBoletinStudent(null)}
             onUpdated={() => {
-              selectCombo(colegioActual?.id, cursoActual?.curso_id, materiaActual?.materia_id);
+              selectCombo(colegioActual?.colegio_id, cursoActual?.curso_id, materiaActual?.materia_id);
+              reload();
             }}
           />
         </Modal>
@@ -3435,7 +3475,7 @@ function SendReportModal({ student, onClose }) {
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           fontWeight: 700, fontSize: '14px', flexShrink: 0
         }}>
-          {student.nombre_completo.slice(0, 2).toUpperCase()}
+          {String(student.nombre_completo || 'ES').slice(0, 2).toUpperCase()}
         </div>
         <div>
           <div style={{ fontWeight: 700, fontSize: '13.5px', color: '#1E3A8A' }}>{student.nombre_completo}</div>
@@ -3527,7 +3567,7 @@ function SendReportModal({ student, onClose }) {
 // MODAL: GESTIÓN Y MODIFICACIÓN DIRECTA DE NOTAS DOCENTE
 // ============================================================
 function StudentGradesEditorModal({ student, materiaActual, cursoActual, onClose, onSuccess }) {
-  const [trimestre, setTrimestre] = useState('1');
+  const [trimestre, setTrimestre] = useState(getCurrentTrimestre);
   const [loading, setLoading] = useState(true);
   const [boletinData, setBoletinData] = useState(null);
   const [editingTarea, setEditingTarea] = useState(null);
@@ -3596,7 +3636,8 @@ function StudentGradesEditorModal({ student, materiaActual, cursoActual, onClose
     }
   };
 
-  const materias = boletinData?.datos_academicos?.materias || [];
+  const rawMaterias = boletinData?.datos_academicos?.materias;
+  const materias = Array.isArray(rawMaterias) ? rawMaterias : [];
   const materiaFiltrada = materiaActual
     ? materias.filter(m => String(m.materia_id) === String(materiaActual.materia_id))
     : materias;
@@ -3614,7 +3655,7 @@ function StudentGradesEditorModal({ student, materiaActual, cursoActual, onClose
             width: 38, height: 38, borderRadius: '50%', background: '#1E3A8A', color: '#fff',
             display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13
           }}>
-            {student.nombre_completo.slice(0, 2).toUpperCase()}
+            {String(student.nombre_completo || 'ES').slice(0, 2).toUpperCase()}
           </div>
           <div>
             <div style={{ fontWeight: 800, fontSize: 14, color: '#0F172A' }}>{student.nombre_completo}</div>
@@ -3632,11 +3673,12 @@ function StudentGradesEditorModal({ student, materiaActual, cursoActual, onClose
       </div>
 
       {/* Trimestre Selector */}
-      <div style={{ display: 'flex', gap: 8, borderBottom: '1px solid #E2E8F0', paddingBottom: 8 }}>
+      <div style={{ display: 'flex', gap: 8, borderBottom: '1px solid #E2E8F0', paddingBottom: 8, flexWrap: 'wrap' }}>
         {[
           { id: '1', label: '1er Trimestre' },
           { id: '2', label: '2do Trimestre' },
           { id: '3', label: '3er Trimestre' },
+          { id: 'all', label: 'Todos / Anual' },
         ].map(t => (
           <button
             key={t.id}
@@ -3757,7 +3799,7 @@ function StudentGradesEditorModal({ student, materiaActual, cursoActual, onClose
               </div>
 
               <div style={{ padding: '8px 12px' }}>
-                {(mat.actividades || []).length === 0 ? (
+                {(!Array.isArray(mat.actividades) || mat.actividades.length === 0) ? (
                   <div style={{ fontSize: 12, color: '#94A3B8', fontStyle: 'italic', padding: 8 }}>
                     Sin actividades evaluadas en este trimestre.
                   </div>
@@ -3772,7 +3814,7 @@ function StudentGradesEditorModal({ student, materiaActual, cursoActual, onClose
                       </tr>
                     </thead>
                     <tbody>
-                      {mat.actividades.map(act => (
+                      {(Array.isArray(mat.actividades) ? mat.actividades : []).map(act => (
                         <tr key={act.id} style={{ borderBottom: '1px solid #F1F5F9' }}>
                           <td style={{ padding: '8px' }}>
                             <div style={{ fontWeight: 700, color: '#1E293B' }}>{act.titulo}</div>
@@ -3832,7 +3874,7 @@ function StudentGradesEditorModal({ student, materiaActual, cursoActual, onClose
 // MODAL: BOLETÍN TRIMESTRAL Y CONTROL DE VERSIONES
 // ============================================================
 function BoletinManagerModal({ student, cursoActual, onClose, onUpdated }) {
-  const [trimestre, setTrimestre] = useState('1');
+  const [trimestre, setTrimestre] = useState(getCurrentTrimestre);
   const [loading, setLoading] = useState(true);
   const [boletin, setBoletin] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
@@ -3873,7 +3915,7 @@ function BoletinManagerModal({ student, cursoActual, onClose, onUpdated }) {
         accion,
         motivo: motivoCorreccion.trim()
       });
-      setSuccessMsg(res.mensaje || 'Acción completada exitosamente.');
+      setSuccessMsg(res.message || res.mensaje || 'Acción completada exitosamente.');
       setShowCorreccionPrompt(false);
       setMotivoCorreccion('');
       await loadBoletin();
@@ -3903,8 +3945,10 @@ function BoletinManagerModal({ student, cursoActual, onClose, onUpdated }) {
     );
   };
 
-  const materias = boletin?.datos_academicos?.materias || [];
-  const versiones = boletin?.versiones_anteriores || [];
+  const materias = Array.isArray(boletin?.datos_academicos?.materias) ? boletin.datos_academicos.materias : [];
+  const versiones = Array.isArray(boletin?.versiones)
+    ? boletin.versiones
+    : (Array.isArray(boletin?.versiones_anteriores) ? boletin.versiones_anteriores : []);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { Component, useState, useEffect } from 'react';
 import './index.css';
 import { authAPI, commonAPI } from './api';
 import { Sidebar, Topbar, Loading, NotificationPanel, Modal } from './components';
@@ -68,6 +68,63 @@ const PAGE_TITLES = {
   'importar_calificaciones':['Importar Calificaciones',    'Carga de notas desde archivo Excel'],
 };
 
+class ViewErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { hasError: true, error };
+  }
+
+  componentDidUpdate(prevProps) {
+    if (prevProps.sectionKey !== this.props.sectionKey && this.state.hasError) {
+      this.setState({ hasError: false, error: null });
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="page-container" style={{ maxWidth: 640, margin: '40px auto' }}>
+          <div style={{
+            background: '#FEF2F2', border: '1px solid #FECACA', borderRadius: 12,
+            padding: 24, color: '#991B1B'
+          }}>
+            <h3 style={{ margin: '0 0 8px', fontSize: 16, fontWeight: 700 }}>
+              Ocurrió un error al mostrar esta sección
+            </h3>
+            <p style={{ margin: '0 0 14px', fontSize: 13, color: '#7F1D1D' }}>
+              {this.state.error?.message || 'Error inesperado de renderizado.'}
+            </p>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={() => this.setState({ hasError: false, error: null })}
+              >
+                Reintentar vista
+              </button>
+              {this.props.onReset && (
+                <button
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    this.setState({ hasError: false, error: null });
+                    this.props.onReset();
+                  }}
+                >
+                  Volver al Inicio
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   const [authState, setAuthState] = useState({ loading: true, user: null, roleInfo: {} });
   const [section, setSection] = useState('dashboard');
@@ -77,25 +134,25 @@ export default function App() {
   const [showTeacherCreate, setShowTeacherCreate] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
+  const loadNotifications = () => {
+    commonAPI.notifications()
+      .then(setNotifications)
+      .catch(console.error);
+  };
+
   // Check auth session on load
   useEffect(() => {
     authAPI.me()
       .then(res => {
         if (res.authenticated && res.user) {
           setAuthState({ loading: false, user: res.user, roleInfo: res.role_info || {} });
-          loadNotifications(res.user);
+          loadNotifications();
         } else {
           setAuthState({ loading: false, user: null, roleInfo: {} });
         }
       })
       .catch(() => setAuthState({ loading: false, user: null, roleInfo: {} }));
   }, []);
-
-  const loadNotifications = () => {
-    commonAPI.notifications()
-      .then(setNotifications)
-      .catch(console.error);
-  };
 
   const handleLoginSuccess = (res) => {
     setAuthState({ loading: false, user: res.user, roleInfo: res.role_info || {} });
@@ -280,7 +337,9 @@ export default function App() {
         )}
 
         <main className="main-view-wrapper" style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
-          {renderCurrentView()}
+          <ViewErrorBoundary sectionKey={section} onReset={() => handleNavigate('dashboard')}>
+            {renderCurrentView()}
+          </ViewErrorBoundary>
         </main>
       </div>
 
