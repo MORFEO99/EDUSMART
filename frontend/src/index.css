@@ -1460,3 +1460,332 @@ span.required {
     display: none;
   }
 }
+
+/* ==========================================================================
+   ACADEMIC PORTAL DASHBOARD (HERO, KPI STRIP, PANELS)
+   ========================================================================== */
+
+.acad-hero {
+  background: linear-gradient(135deg, #0B192C 0%, #172554 58%, #1E3A8A 100%);
+  border-radius: 16px;
+  padding: 24px 28px;
+  color: #FFFFFF;
+  margin-bottom: 22px;
+  box-shadow: 0 10px 25px -5px rgba(11, 25, 44, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+  position: relative;
+  overflow: hidden;
+}
+
+.acad-hero::before {
+  content: '';
+  position: absolute;
+  top: -45%;
+  right: -8%;
+  width: 340px;
+  height: 340px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.16) 0%, rgba(56, 189, 248, 0) 70%);
+  pointer-events: none;
+}
+
+.acad-hero-content {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-width: 260px;
+}
+
+.acad-hero-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.acad-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  color: #7DD3FC;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+
+.acad-date-pill {
+  font-size: 12px;
+  color: #CBD5E1;
+  font-weight: 500;
+}
+
+.acad-hero-title {
+  font-size: 24px;
+  font-weight: 800;
+  color: #FFFFFF;
+  letter-spacing: -0.025em;
+  margin: 8px 0 6px;
+  line-height: 1.2;
+}
+
+.acad-hero-subtitle {
+  font-size: 13.5px;
+  color: #CBD5E1;
+  max-width: 640px;
+  line-height: 1.5;
+  margin: 0;
+}
+
+.acad-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  position: relative;
+  z-index: 2;
+}
+
+.acad-hero-btn-solid {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 16px;
+  border-radius: 9px;
+  background: #FFFFFF;
+  color: #0B192C;
+  font-size: 13px;
+  font-weight: 700;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.acad-hero-btn-solid:hover {
+  background: #F1F5F9;
+  transform: translateY(-1px);
+}
+
+.acad-hero-btn-emerald {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 16px;
+  border-radius: 9px;
+  background: #059669;
+  color: #FFFFFF;
+  font-size: 13px;
+  font-weight: 700;
+  border: 1px solid #10B981;
+  box-shadow: 0 2px 8px rgba(5, 150, 105, 0.28);
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.acad-hero-btn-emerald:hover {
+  background: #047857;
+  transform: translateY(-1px);
+}
+
+.acad-hero-btn-glass {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 16px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.11);
+  color: #FFFFFF;
+  font-size: 13px;
+  font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(6px);
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.acad-hero-btn-glass:hover {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.35);
+  transform: translateY(-1px);
+}
+
+.acad-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+.acad-kpi-card {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-top-width: 3px;
+  border-radius: 12px;
+  padding: 16px 18px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+  transition: var(--transition);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.acad-kpi-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 18px -4px rgba(15, 23, 42, 0.09);
+  border-color: #CBD5E1;
+}
+
+.acad-kpi-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.acad-kpi-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.45px;
+  color: #64748B;
+}
+
+.acad-kpi-value {
+  font-size: 26px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  color: #0F172A;
+  margin-top: 4px;
+}
+
+.acad-kpi-foot {
+  font-size: 11.5px;
+  color: #64748B;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.acad-panel {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 14px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+  overflow: hidden;
+}
+
+.acad-panel-header {
+  padding: 15px 20px;
+  border-bottom: 1px solid #F1F5F9;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: #FAFBFD;
+}
+
+.acad-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #0F172A;
+}
+
+.acad-panel-body {
+  padding: 16px 20px;
+}
+
+.acad-row-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.acad-row-item {
+  padding: 13px 20px;
+  border-bottom: 1px solid #F1F5F9;
+  transition: background 0.15s ease;
+}
+
+.acad-row-item:last-child {
+  border-bottom: none;
+}
+
+.acad-row-item:hover {
+  background: #F8FAFC;
+}
+
+.acad-grid-2 {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 22px;
+  align-items: start;
+}
+
+.acad-spaces-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+  gap: 14px;
+}
+
+.acad-space-mini {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 14px 16px;
+  cursor: pointer;
+  transition: var(--transition);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  position: relative;
+  overflow: hidden;
+}
+
+.acad-space-mini:hover {
+  border-color: #1E3A8A;
+  transform: translateY(-2px);
+  box-shadow: 0 6px 16px -4px rgba(30, 58, 138, 0.12);
+}
+
+.acad-progress-track {
+  height: 6px;
+  width: 100%;
+  background: #E2E8F0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.acad-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.4s ease;
+}
+
+@media (max-width: 960px) {
+  .acad-grid-2 {
+    grid-template-columns: 1fr;
+  }
+
+  .acad-hero {
+    padding: 20px;
+  }
+
+  .acad-hero-title {
+    font-size: 20px;
+  }
+}
