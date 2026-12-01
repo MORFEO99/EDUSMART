@@ -10,7 +10,7 @@ from django.utils.encoding import force_bytes
 from core.models import (
     Usuario, Docente, Estudiante, Espacio, MiembroEspacio,
     Tarea, Entrega, Calificacion, Colegio, Curso, Materia,
-    HistorialCalificacion, Retroalimentacion
+    HistorialCalificacion, Retroalimentacion, DocenteColegio, EstudianteCurso
 )
 from core.validators import (
     validate_grade, validate_file_size, validate_file_extension, sanitize_filename
@@ -377,4 +377,183 @@ class GradeModificationAndHistoryTestCase(TestCase):
         self.assertEqual(res_reopen.status_code, 200)
         self.entrega.refresh_from_db()
         self.assertEqual(self.entrega.estado, 'EN_REVISION')
+
+
+class PlanillaExcelDocenteTestCase(TestCase):
+    """Pruebas integrales de la Planilla Pedagógica tipo Excel autónoma del docente."""
+
+    def setUp(self):
+        self.client = Client()
+        self.colegio = Colegio.objects.create(nombre='Colegio Planilla', ciudad='La Paz')
+        self.curso = Curso.objects.create(
+            colegio=self.colegio, nombre='5to "B"', grado='5to Secundaria', paralelo='B'
+        )
+
+        self.user_doc = Usuario.objects.create_user(
+            username='prof_excel', email='prof_excel@test.edu', password='password123',
+            rol='DOCENTE', first_name='María', last_name='Quispe'
+        )
+        self.docente = Docente.objects.create(usuario=self.user_doc)
+        DocenteColegio.objects.create(docente=self.docente, colegio=self.colegio)
+
+        self.user_otro_doc = Usuario.objects.create_user(
+            username='prof_excel_otro', email='prof_excel_otro@test.edu', password='password123',
+            rol='DOCENTE', first_name='Luis', last_name='Externo'
+        )
+        self.otro_docente = Docente.objects.create(usuario=self.user_otro_doc)
+
+        self.user_est1 = Usuario.objects.create_user(
+            username='est_excel_1', email='est1@test.edu', password='password123',
+            rol='ESTUDIANTE', first_name='Ana', last_name='Flores'
+        )
+        self.est1 = Estudiante.objects.create(usuario=self.user_est1)
+        EstudianteCurso.objects.create(estudiante=self.est1, curso=self.curso, codigo_ru='RU-001', estado='ACTIVO')
+
+        self.user_est2 = Usuario.objects.create_user(
+            username='est_excel_2', email='est2@test.edu', password='password123',
+            rol='ESTUDIANTE', first_name='Carlos', last_name='Gómez'
+        )
+        self.est2 = Estudiante.objects.create(usuario=self.user_est2)
+        EstudianteCurso.objects.create(estudiante=self.est2, curso=self.curso, codigo_ru='RU-002', estado='ACTIVO')
+
+        # Materia sin Espacio inicial para probar creación automática desde la planilla
+        self.materia = Materia.objects.create(curso=self.curso, docente=self.docente, nombre='Física')
+
+    def test_lista_excel_shows_students_before_espacio_and_create_column_flow(self):
+        self.client.force_login(self.user_doc)
+        res = self.client.get('/api/v2/docente/lista-excel/')
+        self.assertEqual(res.status_code, 200)
+        mat_data = res.json()['colegios'][0]['cursos'][0]['materias'][0]
+        self.assertEqual(mat_data['materia_id'], self.materia.id)
+        self.assertEqual(len(mat_data['estudiantes']), 2)
+        self.assertEqual(mat_data['tareas'], [])
+
+        # Crear columna con fecha pasada e inicialización en 'presento'
+        res_col = self.client.post(
+            '/api/v2/docente/planilla/tarea/',
+            {
+                'materia_id': self.materia.id,
+                'titulo': 'Revisión Cuaderno #1',
+                'fecha_limite': '2026-10-15',
+                'estado_inicial': 'presento',
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(res_col.status_code, 201)
+        tarea_id = res_col.json()['tarea']['tarea_id']
+        self.assertTrue(Espacio.objects.filter(materia=self.materia).exists())
+
+        # Debe conservar ENTREGADO aunque fecha_limite sea pasada
+        e1 = Entrega.objects.get(tarea_id=tarea_id, estudiante=self.est1)
+        self.assertEqual(e1.estado, 'ENTREGADO')
+
+        # Marcar est2 como no_presento -> no debe contarse como entregada
+        res_np = self.client.post(
+            '/api/v2/docente/planilla/celda/',
+            {'estudiante_id': self.est2.id, 'tarea_id': tarea_id, 'accion': 'no_presento'},
+            content_type='application/json',
+        )
+        self.assertEqual(res_np.status_code, 200)
+        est2_res = res_np.json()['resumen_estudiante']
+        self.assertEqual(est2_res['tareas_entregadas'], 0)
+        self.assertEqual(est2_res['tareas_pendientes'], 1)
+        self.assertEqual(est2_res['calificaciones'][0]['estado'], 'VENCIDA')
+
+        # Asignar nota directa a est1 y luego modificarla (genera HistorialCalificacion)
+        res_g1 = self.client.post(
+            '/api/v2/docente/planilla/celda/',
+            {'estudiante_id': self.est1.id, 'tarea_id': tarea_id, 'accion': 'calificar', 'nota': 85, 'retroalimentacion': 'Bien resuelto'},
+            content_type='application/json',
+        )
+        self.assertEqual(res_g1.status_code, 200)
+        self.assertEqual(res_g1.json()['resumen_estudiante']['promedio'], 85.0)
+        self.assertEqual(res_g1.json()['resumen_estudiante']['tareas_entregadas'], 1)
+
+        res_g2 = self.client.post(
+            '/api/v2/docente/planilla/celda/',
+            {'estudiante_id': self.est1.id, 'tarea_id': tarea_id, 'accion': 'calificar', 'nota': 95, 'motivo': 'Punto extra'},
+            content_type='application/json',
+        )
+        self.assertEqual(res_g2.status_code, 200)
+        self.assertEqual(res_g2.json()['resumen_estudiante']['promedio'], 95.0)
+        self.assertEqual(HistorialCalificacion.objects.filter(estudiante=self.est1, tarea_id=tarea_id).count(), 1)
+
+        # Operación en lote para poner 60 a est2
+        res_lote = self.client.post(
+            '/api/v2/docente/planilla/lote/',
+            {
+                'tarea_id': tarea_id,
+                'items': [{'estudiante_id': self.est2.id, 'accion': 'calificar', 'nota': 60}],
+                'motivo': 'Regularización en lote',
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(res_lote.status_code, 200)
+        self.assertEqual(res_lote.json()['procesados'], 1)
+
+        # Renombrar columna
+        res_patch = self.client.patch(
+            f'/api/v2/docente/planilla/tarea/{tarea_id}/',
+            {'titulo': 'Cuaderno Unidad 1'},
+            content_type='application/json',
+        )
+        self.assertEqual(res_patch.status_code, 200)
+        self.assertEqual(res_patch.json()['tarea']['titulo'], 'Cuaderno Unidad 1')
+
+        # Limpiar celda de est1 sin archivo elimina la entrega
+        res_clean = self.client.post(
+            '/api/v2/docente/planilla/celda/',
+            {'estudiante_id': self.est1.id, 'tarea_id': tarea_id, 'accion': 'limpiar'},
+            content_type='application/json',
+        )
+        self.assertEqual(res_clean.status_code, 200)
+        self.assertIsNone(res_clean.json()['resumen_estudiante']['promedio'])
+        self.assertFalse(Entrega.objects.filter(tarea_id=tarea_id, estudiante=self.est1).exists())
+
+        # Eliminar columna completa
+        res_del = self.client.delete(f'/api/v2/docente/planilla/tarea/{tarea_id}/')
+        self.assertEqual(res_del.status_code, 200)
+        self.assertFalse(Tarea.objects.filter(id=tarea_id).exists())
+
+    def test_planilla_permissions_reject_other_teacher_and_student(self):
+        self.client.force_login(self.user_doc)
+        res_col = self.client.post(
+            '/api/v2/docente/planilla/tarea/',
+            {'materia_id': self.materia.id, 'titulo': 'Taller Protegido'},
+            content_type='application/json',
+        )
+        self.assertEqual(res_col.status_code, 201)
+        tarea_id = res_col.json()['tarea']['tarea_id']
+
+        for unauthorized in (self.user_otro_doc, self.user_est1):
+            self.client.force_login(unauthorized)
+            self.assertEqual(
+                self.client.post(
+                    '/api/v2/docente/planilla/tarea/',
+                    {'materia_id': self.materia.id, 'titulo': 'No autorizado'},
+                    content_type='application/json',
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    '/api/v2/docente/planilla/celda/',
+                    {'estudiante_id': self.est1.id, 'tarea_id': tarea_id, 'accion': 'calificar', 'nota': 100},
+                    content_type='application/json',
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    '/api/v2/docente/planilla/lote/',
+                    {'tarea_id': tarea_id, 'items': [{'estudiante_id': self.est1.id, 'accion': 'presento'}]},
+                    content_type='application/json',
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.delete(f'/api/v2/docente/planilla/tarea/{tarea_id}/').status_code,
+                403,
+            )
+
 

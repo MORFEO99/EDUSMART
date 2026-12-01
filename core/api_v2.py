@@ -1,5 +1,7 @@
 import random
 import string
+import uuid
+from datetime import datetime, time as dt_time, timedelta
 import pandas as pd
 from urllib.parse import quote
 
@@ -12,6 +14,7 @@ from django.http import HttpResponse
 from .pdf_service import generate_course_gradebook_pdf
 from django.db import transaction
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime, parse_date
 from django.db.models import Avg, Q
 
 from .models import (
@@ -19,6 +22,12 @@ from .models import (
     Estudiante, Usuario, Invitacion, Espacio, MiembroEspacio,
     InvitacionEspacio, Notificacion, Tarea, Entrega, Calificacion, Docente,
     TemaAvance, MuroPublicacion, MuroComentario
+)
+from .calculo_academico import (
+    determinar_trimestre,
+    guardar_o_actualizar_calificacion,
+    recalcular_todo_estudiante,
+    verificar_permiso_docente,
 )
 from . import whatsapp_service
 from . import analisis_numerico
@@ -1502,6 +1511,287 @@ def api_enviar_reportes_curso(request, curso_id):
 
 
 
+def _serialize_tarea_planilla(t):
+    fecha_ref = t.fecha_limite or t.fecha_publicacion
+    return {
+        'tarea_id': t.id,
+        'titulo': t.titulo,
+        'descripcion': t.descripcion or '',
+        'fecha_limite': t.fecha_limite.strftime('%Y-%m-%d') if t.fecha_limite else '',
+        'fecha_limite_corta': t.fecha_limite.strftime('%d/%m') if t.fecha_limite else '',
+        'puntaje_maximo': t.puntaje_maximo,
+        'trimestre': determinar_trimestre(fecha_ref),
+    }
+
+
+def _build_student_entry_excel(
+    est,
+    espacio,
+    tareas,
+    all_entregas,
+    now_dt=None,
+    ru_override=None,
+    curso_ref=None,
+    materia_label_override=None,
+    docente_usuario=None,
+):
+    now_dt = now_dt or timezone.now()
+    calificaciones_por_tarea = []
+    notas = []
+    entregas_count = 0
+
+    for t in tareas:
+        entrega = all_entregas.get((est.id, t.id))
+        t_trim = determinar_trimestre(t.fecha_limite or t.fecha_publicacion)
+
+        if entrega:
+            if entrega.estado not in ('ASIGNADA', 'EN_PROCESO', 'VENCIDA', 'DEVUELTA'):
+                entregas_count += 1
+
+            cal_obj = getattr(entrega, 'calificacion', None)
+            nota = cal_obj.nota if cal_obj else None
+            retro_obj = getattr(cal_obj, 'retroalimentacion', None) if cal_obj else None
+
+            if nota is not None:
+                notas.append(nota)
+
+            calificaciones_por_tarea.append({
+                'tarea_id': t.id,
+                'tarea_titulo': t.titulo,
+                'entrega_id': entrega.id,
+                'calificacion_id': cal_obj.id if cal_obj else None,
+                'estado': entrega.estado,
+                'nota': nota,
+                'retroalimentacion': retro_obj.comentario if retro_obj else '',
+                'fecha_entrega': entrega.fecha_entrega.strftime('%d/%m/%Y') if entrega.fecha_entrega else None,
+                'tiene_archivo': bool(entrega.archivo or entrega.archivo_url),
+                'trimestre': t_trim,
+            })
+        else:
+            calificaciones_por_tarea.append({
+                'tarea_id': t.id,
+                'tarea_titulo': t.titulo,
+                'entrega_id': None,
+                'calificacion_id': None,
+                'estado': 'PENDIENTE',
+                'nota': None,
+                'retroalimentacion': '',
+                'fecha_entrega': None,
+                'tiene_archivo': False,
+                'trimestre': t_trim,
+            })
+
+    notas_validas = [n for n in notas if n is not None]
+    promedio = round(sum(notas_validas) / len(notas_validas), 1) if notas_validas else None
+    total_t = len(tareas)
+    cumplimiento = round((entregas_count / total_t) * 100) if total_t > 0 else 0
+
+    if promedio is not None:
+        estado_ac = 'Excelente' if promedio >= 90 else ('Aprobado' if promedio >= 51 else 'En riesgo')
+    else:
+        estado_ac = 'Sin notas'
+
+    ru = ru_override
+    if not ru:
+        c_obj = curso_ref or (espacio.curso if espacio else None)
+        try:
+            ec = EstudianteCurso.objects.filter(estudiante=est, curso=c_obj).first() if c_obj else None
+            ru = ec.codigo_ru if ec and ec.codigo_ru else ('RUDE-' + str(est.id).zfill(6))
+        except Exception:
+            ru = 'RUDE-' + str(est.id).zfill(6)
+
+    if est.usuario.last_login:
+        dias_inactivo = (now_dt - est.usuario.last_login).days
+    else:
+        dias_inactivo = (now_dt - est.usuario.date_joined).days
+
+    tareas_vencidas_ordenadas = sorted(
+        [t for t in tareas if t.fecha_limite and t.fecha_limite < now_dt],
+        key=lambda t: t.fecha_limite,
+        reverse=True
+    )[:3]
+    pendientes_seguidas = 0
+    for tv in tareas_vencidas_ordenadas:
+        ent = all_entregas.get((est.id, tv.id))
+        if not ent or ent.estado in ['VENCIDA', 'NO_ENTREGADO']:
+            pendientes_seguidas += 1
+        else:
+            break
+
+    promedio_bajo = promedio is not None and promedio < 51
+    factores_riesgo = []
+    if dias_inactivo is not None and dias_inactivo >= 5:
+        factores_riesgo.append(f"Inactivo en plataforma ({dias_inactivo} días)")
+    if pendientes_seguidas >= 2:
+        factores_riesgo.append(f"{pendientes_seguidas} tareas consecutivas sin entregar")
+    if promedio_bajo:
+        factores_riesgo.append(f"Promedio reprobatorio ({promedio}/100 pts)")
+    elif cumplimiento < 50 and total_t >= 2:
+        factores_riesgo.append(f"Bajo cumplimiento de actividades ({cumplimiento}%)")
+
+    if len(factores_riesgo) >= 2 or (promedio is not None and promedio < 40):
+        nivel_riesgo = 'ALTO'
+    elif len(factores_riesgo) == 1:
+        nivel_riesgo = 'MEDIO'
+    else:
+        nivel_riesgo = 'BAJO'
+
+    en_riesgo = len(factores_riesgo) > 0
+    materia_label = materia_label_override or (
+        (espacio.materia.nombre if (espacio and espacio.materia) else None)
+        or (espacio.nombre if espacio else 'Materia')
+    )
+    docente_nombre = (
+        espacio.docente.usuario.nombre_completo
+        if (espacio and espacio.docente and hasattr(espacio.docente, 'usuario') and espacio.docente.usuario.nombre_completo)
+        else (getattr(docente_usuario, 'nombre_completo', None) or 'Profesor(a)')
+    )
+    tutor_nombre = getattr(est, 'nombre_tutor', '') or 'Padre / Madre de Familia / Tutor'
+    relacion_tutor = getattr(est, 'relacion_tutor', 'TUTOR')
+    tratamiento = 'Sra.' if relacion_tutor == 'MADRE' else ('Sr.' if relacion_tutor == 'PADRE' else 'Estimado/a')
+
+    telefono_destino = (getattr(est, 'telefono_tutor', None) or est.usuario.telefono or '').strip()
+    motivos_str = "\n".join([f"   • {f}" for f in factores_riesgo]) if factores_riesgo else "   • Ninguna observación de riesgo"
+
+    if en_riesgo:
+        whatsapp_msg = (
+            f"📋 *CITACIÓN ACADÉMICA — EduSmart*\n"
+            f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"{tratamiento} *{tutor_nombre}*:\n\n"
+            f"Le saluda cordialmente el/la profesor(a) *{docente_nombre}*, docente de la materia *{materia_label}*.\n\n"
+            f"Me dirijo a usted como responsable del/la estudiante *{est.usuario.nombre_completo}* para hacerle llegar formalmente una *CITACIÓN URGENTE* por motivos académicos:\n\n"
+            f"*📌 Observaciones detectadas:*\n"
+            f"{motivos_str}\n\n"
+            f"*📊 Resumen del Estudiante:*\n"
+            f"• Tareas entregadas: {entregas_count} de {total_t}\n"
+            f"• Tareas pendientes / sin entregar: {total_t - entregas_count}\n"
+            f"• Promedio acumulado: {promedio if promedio is not None else 'Sin notas'} / 100 pts\n"
+            f"• Nivel de alerta: {'🔴 RIESGO ALTO (Reprobación inminente)' if nivel_riesgo == 'ALTO' else '🟠 RIESGO MEDIO'}\n\n"
+            f"⚠️ *Solicitud del Docente:*\n"
+            f"Le solicito amablemente comunicarse conmigo o acercarse a la institución a la brevedad posible para coordinar un plan de regularización, entrega de tareas y nivelación antes del cierre de calificaciones.\n\n"
+            f"Atentamente,\n"
+            f"*{docente_nombre}*\n"
+            f"_Docente de {materia_label} — Plataforma EduSmart_"
+        )
+    else:
+        whatsapp_msg = (
+            f"📊 *REPORTE ACADÉMICO — EduSmart*\n"
+            f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"{tratamiento} *{tutor_nombre}*:\n\n"
+            f"Le saluda el/la profesor(a) *{docente_nombre}*, docente de la materia *{materia_label}*.\n\n"
+            f"Le comparto el informe de seguimiento de su hijo/a *{est.usuario.nombre_completo}*:\n"
+            f"• Tareas entregadas: {entregas_count} de {total_t}\n"
+            f"• Promedio actual: {promedio if promedio is not None else 'Sin notas'} / 100 pts\n"
+            f"• Cumplimiento: {cumplimiento}%\n"
+            f"• Desempeño: {estado_ac}\n\n"
+            f"Agradezco su constante apoyo y acompañamiento en su proceso formativo.\n\n"
+            f"Atentamente,\n"
+            f"*{docente_nombre}*\n"
+            f"_Docente de {materia_label} — Plataforma EduSmart_"
+        )
+
+    clean_phone = ''.join(filter(str.isdigit, telefono_destino))
+    if clean_phone.startswith('0'):
+        clean_phone = clean_phone[1:]
+    if len(clean_phone) == 8 and not clean_phone.startswith('591'):
+        clean_phone = '591' + clean_phone
+    whatsapp_url = f"https://wa.me/{clean_phone}?text={quote(whatsapp_msg)}" if clean_phone else f"https://wa.me/?text={quote(whatsapp_msg)}"
+
+    return {
+        'estudiante_id': est.id,
+        'nombre': est.usuario.nombre_completo,
+        'email': est.usuario.email,
+        'ru': ru,
+        'telefono': est.usuario.telefono or '',
+        'telefono_tutor': getattr(est, 'telefono_tutor', '') or '',
+        'nombre_tutor': getattr(est, 'nombre_tutor', '') or '',
+        'relacion_tutor': getattr(est, 'relacion_tutor', '') or 'PADRE',
+        'tareas_entregadas': entregas_count,
+        'tareas_pendientes': total_t - entregas_count,
+        'total_tareas': total_t,
+        'porcentaje_cumplimiento': cumplimiento,
+        'promedio': promedio,
+        'estado_academico': estado_ac,
+        'en_riesgo': en_riesgo,
+        'nivel_riesgo': nivel_riesgo,
+        'dias_inactivo': dias_inactivo,
+        'tareas_sin_entregar_seguidas': pendientes_seguidas,
+        'factores_riesgo': factores_riesgo,
+        'whatsapp_url': whatsapp_url,
+        'whatsapp_mensaje': whatsapp_msg,
+        'calificaciones': calificaciones_por_tarea
+    }
+
+
+def _obtener_estudiantes_para_espacio(espacio, curso_fallback=None):
+    estudiantes = []
+    seen = set()
+    if espacio:
+        miembros = MiembroEspacio.objects.filter(espacio=espacio).select_related('estudiante__usuario')
+        for m in miembros:
+            if m.estudiante_id not in seen:
+                seen.add(m.estudiante_id)
+                estudiantes.append(m.estudiante)
+
+    curso_obj = curso_fallback or (espacio.curso if espacio else None)
+    if curso_obj:
+        curso_ests = Estudiante.objects.filter(cursos_inscritos__curso=curso_obj).select_related('usuario')
+        for ce in curso_ests:
+            if ce.id not in seen:
+                seen.add(ce.id)
+                estudiantes.append(ce)
+
+    if not estudiantes and espacio:
+        for est in Estudiante.objects.all().select_related('usuario'):
+            if est.id not in seen:
+                seen.add(est.id)
+                estudiantes.append(est)
+
+    return estudiantes
+
+
+def _build_student_list_excel(espacio, tareas, curso_fallback=None, materia_fallback=None, docente_usuario=None):
+    if not espacio and not curso_fallback:
+        return []
+
+    estudiantes = _obtener_estudiantes_para_espacio(espacio, curso_fallback=curso_fallback)
+    curso_obj = curso_fallback or (espacio.curso if espacio else None)
+
+    rude_map = {}
+    if curso_obj:
+        for ec in EstudianteCurso.objects.filter(curso=curso_obj, estudiante__in=estudiantes):
+            if ec.codigo_ru:
+                rude_map[ec.estudiante_id] = ec.codigo_ru
+
+    all_entregas = {}
+    if espacio:
+        for e in Entrega.objects.filter(tarea__espacio=espacio).select_related('calificacion', 'calificacion__retroalimentacion'):
+            all_entregas[(e.estudiante_id, e.tarea_id)] = e
+
+    now_dt = timezone.now()
+    materia_label = (
+        (materia_fallback.nombre if materia_fallback else None)
+        or (espacio.materia.nombre if (espacio and espacio.materia) else None)
+        or (espacio.nombre if espacio else 'Materia')
+    )
+
+    estudiantes_data = [
+        _build_student_entry_excel(
+            est=est,
+            espacio=espacio,
+            tareas=tareas,
+            all_entregas=all_entregas,
+            now_dt=now_dt,
+            ru_override=rude_map.get(est.id),
+            curso_ref=curso_obj,
+            materia_label_override=materia_label,
+            docente_usuario=docente_usuario,
+        )
+        for est in estudiantes
+    ]
+    return sorted(estudiantes_data, key=lambda x: x['nombre'])
+
+
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def api_lista_excel_docente(request):
@@ -1539,29 +1829,35 @@ def api_lista_excel_docente(request):
             if not materias.exists():
                 espacios = Espacio.objects.filter(curso=curso, docente=docente)
                 for espacio in espacios:
-                    tareas = list(Tarea.objects.filter(espacio=espacio, estado='PUBLICADA'))
-                    estudiantes_list = _build_student_list_excel(espacio, tareas)
+                    tareas = list(Tarea.objects.filter(espacio=espacio, estado='PUBLICADA').order_by('fecha_publicacion', 'id'))
+                    estudiantes_list = _build_student_list_excel(espacio, tareas, docente_usuario=request.user)
                     materias_data.append({
                         'materia_id': espacio.id,
                         'espacio_id': espacio.id,
                         'materia_nombre': espacio.nombre,
                         'total_tareas': len(tareas),
+                        'tareas': [_serialize_tarea_planilla(t) for t in tareas],
                         'total_estudiantes': len(estudiantes_list),
                         'estudiantes': estudiantes_list
                     })
             else:
                 for materia in materias:
-                    espacio = Espacio.objects.filter(materia=materia, docente=docente).first() or Espacio.objects.filter(materia=materia).first()
-                    if not espacio:
-                        espacio = Espacio.objects.filter(curso=curso, docente=docente).first()
-                    tareas = list(Tarea.objects.filter(espacio=espacio, estado='PUBLICADA')) if espacio else []
-                    estudiantes_list = _build_student_list_excel(espacio, tareas) if espacio else []
+                    espacio = (
+                        Espacio.objects.filter(materia=materia, docente=docente).first()
+                        or Espacio.objects.filter(materia=materia).first()
+                        or Espacio.objects.filter(materia__isnull=True, curso=curso, docente=docente).first()
+                    )
+                    tareas = list(Tarea.objects.filter(espacio=espacio, estado='PUBLICADA').order_by('fecha_publicacion', 'id')) if espacio else []
+                    estudiantes_list = _build_student_list_excel(
+                        espacio, tareas, curso_fallback=curso, materia_fallback=materia, docente_usuario=request.user
+                    )
                     materias_data.append({
                         'materia_id': materia.id,
                         'espacio_id': espacio.id if espacio else None,
                         'materia_nombre': materia.nombre,
                         'horas_semanales': materia.horas_semanales,
                         'total_tareas': len(tareas),
+                        'tareas': [_serialize_tarea_planilla(t) for t in tareas],
                         'total_estudiantes': len(estudiantes_list),
                         'estudiantes': estudiantes_list
                     })
@@ -1588,226 +1884,446 @@ def api_lista_excel_docente(request):
     return Response({'docente': docente.usuario.nombre_completo, 'colegios': colegios_data})
 
 
-def _build_student_list_excel(espacio, tareas):
+# ==============================================================================
+# PLANILLA PEDAGÓGICA TIPO EXCEL (CREACIÓN DE COLUMNAS Y REGISTRO AUTÓNOMO)
+# ==============================================================================
 
-    if not espacio:
-        return []
+def _parse_fecha_limite_planilla(raw_fecha):
+    tz = timezone.get_current_timezone()
+    if not raw_fecha:
+        hoy = timezone.localdate()
+        return timezone.make_aware(datetime.combine(hoy, dt_time(23, 59, 59)), tz)
 
-    estudiantes_data = []
-    seen = set()
-    miembros = list(MiembroEspacio.objects.filter(espacio=espacio).select_related('estudiante__usuario'))
-    estudiantes = [m.estudiante for m in miembros]
-    if espacio.curso:
-        curso_ests = Estudiante.objects.filter(cursos_inscritos__curso=espacio.curso).select_related('usuario')
-        for ce in curso_ests:
-            if ce.id not in [e.id for e in estudiantes]:
-                estudiantes.append(ce)
-    if not estudiantes:
-        estudiantes = list(Estudiante.objects.all().select_related('usuario'))
+    raw_str = str(raw_fecha).strip()
+    dt = parse_datetime(raw_str)
+    if dt is not None:
+        return timezone.make_aware(dt, tz) if timezone.is_naive(dt) else dt
 
-    all_entregas = {}
-    for e in Entrega.objects.filter(tarea__espacio=espacio).select_related('calificacion', 'calificacion__retroalimentacion'):
-        all_entregas[(e.estudiante_id, e.tarea_id)] = e
+    d = parse_date(raw_str[:10])
+    if d is not None:
+        return timezone.make_aware(datetime.combine(d, dt_time(23, 59, 59)), tz)
 
-    for est in estudiantes:
-        if est.id in seen:
-            continue
-        seen.add(est.id)
+    raise ValueError('Formato de fecha inválido. Use YYYY-MM-DD.')
 
-        calificaciones_por_tarea = []
 
-        notas = []
+def _obtener_o_crear_espacio_materia(user, materia_id=None, espacio_id=None):
+    docente = user.perfil_docente
+    if espacio_id:
+        espacio = get_object_or_404(Espacio, id=espacio_id)
+        permiso_ok, err_msg = verificar_permiso_docente(user, espacio=espacio)
+        if not permiso_ok:
+            return None, err_msg
+        return espacio, None
 
-        entregas_count = 0
+    if materia_id:
+        materia = get_object_or_404(Materia, id=materia_id)
+        permiso_ok, err_msg = verificar_permiso_docente(user, materia=materia)
+        if not permiso_ok:
+            return None, err_msg
 
-        for t in tareas:
-
-            entrega = all_entregas.get((est.id, t.id))
-
-            if entrega:
-
-                entregas_count += 1
-
-                cal_obj = getattr(entrega, 'calificacion', None)
-                nota = cal_obj.nota if cal_obj else None
-                retro_obj = getattr(cal_obj, 'retroalimentacion', None) if cal_obj else None
-
-                notas.append(nota)
-
-                calificaciones_por_tarea.append({
-                    'tarea_id': t.id,
-                    'tarea_titulo': t.titulo,
-                    'entrega_id': entrega.id,
-                    'calificacion_id': cal_obj.id if cal_obj else None,
-                    'estado': entrega.estado,
-                    'nota': nota,
-                    'retroalimentacion': retro_obj.comentario if retro_obj else '',
-                    'fecha_entrega': entrega.fecha_entrega.strftime('%d/%m/%Y') if entrega.fecha_entrega else None
-                })
-
-            else:
-
-                calificaciones_por_tarea.append({
-                    'tarea_id': t.id,
-                    'tarea_titulo': t.titulo,
-                    'entrega_id': None,
-                    'calificacion_id': None,
-                    'estado': 'PENDIENTE',
-                    'nota': None,
-                    'retroalimentacion': '',
-                    'fecha_entrega': None
-                })
-
-        notas_validas = [n for n in notas if n is not None]
-
-        promedio = round(sum(notas_validas) / len(notas_validas), 1) if notas_validas else None
-
-        total_t = len(tareas)
-
-        cumplimiento = round((entregas_count / total_t) * 100) if total_t > 0 else 0
-
-        if promedio is not None:
-
-            estado_ac = 'Excelente' if promedio >= 90 else ('Aprobado' if promedio >= 51 else 'En riesgo')
-
-        else:
-
-            estado_ac = 'Sin notas'
-
-        try:
-            ec = EstudianteCurso.objects.filter(estudiante=est, curso=espacio.curso).first() if espacio.curso else None
-            ru = ec.codigo_ru if ec and ec.codigo_ru else ('RUDE-' + str(est.id).zfill(6))
-        except Exception:
-            ru = 'RUDE-' + str(est.id).zfill(6)
-
-        # ── Algoritmo Silencioso de Detección de Deserción y Riesgo ──
-        # Factor 1: Inactividad en la plataforma (>= 5 días)
-        now_dt = timezone.now()
-        if est.usuario.last_login:
-            dias_inactivo = (now_dt - est.usuario.last_login).days
-        else:
-            dias_inactivo = (now_dt - est.usuario.date_joined).days
-
-        # Factor 2: Tareas consecutivas sin entregar (últimas 2 tareas vencidas)
-        tareas_vencidas_ordenadas = sorted(
-            [t for t in tareas if t.fecha_limite and t.fecha_limite < now_dt],
-            key=lambda t: t.fecha_limite,
-            reverse=True
-        )[:3]
-        pendientes_seguidas = 0
-        for tv in tareas_vencidas_ordenadas:
-            ent = all_entregas.get((est.id, tv.id))
-            if not ent or ent.estado in ['VENCIDA', 'NO_ENTREGADO']:
-                pendientes_seguidas += 1
-            else:
-                break
-
-        # Factor 3: Promedio reprobatorio (< 51)
-        promedio_bajo = promedio is not None and promedio < 51
-
-        factores_riesgo = []
-        if dias_inactivo is not None and dias_inactivo >= 5:
-            factores_riesgo.append(f"Inactivo en plataforma ({dias_inactivo} días)")
-        if pendientes_seguidas >= 2:
-            factores_riesgo.append(f"{pendientes_seguidas} tareas consecutivas sin entregar")
-        if promedio_bajo:
-            factores_riesgo.append(f"Promedio reprobatorio ({promedio}/100 pts)")
-        elif cumplimiento < 50 and total_t >= 2:
-            factores_riesgo.append(f"Bajo cumplimiento de actividades ({cumplimiento}%)")
-
-        if len(factores_riesgo) >= 2 or (promedio is not None and promedio < 40):
-            nivel_riesgo = 'ALTO'       # 🔴 Semáforo Rojo
-        elif len(factores_riesgo) == 1:
-            nivel_riesgo = 'MEDIO'      # 🟠 Semáforo Naranja
-        else:
-            nivel_riesgo = 'BAJO'       # 🟢 Semáforo Verde
-
-        en_riesgo = len(factores_riesgo) > 0
-
-        # Plantilla prearmada para WhatsApp a Padre de Familia / Tutor (con tono de Citación Formal del Docente)
-        materia_label = espacio.nombre or (espacio.materia.nombre if espacio.materia else 'Materia')
-        docente_nombre = (
-            espacio.docente.usuario.nombre_completo
-            if (espacio.docente and hasattr(espacio.docente, 'usuario') and espacio.docente.usuario.nombre_completo)
-            else (request.user.nombre_completo if hasattr(request.user, 'nombre_completo') and request.user.nombre_completo else 'Profesor(a)')
+        espacio = (
+            Espacio.objects.filter(materia=materia, docente=docente).first()
+            or Espacio.objects.filter(materia=materia).first()
         )
-        tutor_nombre = getattr(est, 'nombre_tutor', '') or 'Padre / Madre de Familia / Tutor'
-        relacion_tutor = getattr(est, 'relacion_tutor', 'TUTOR')
-        tratamiento = 'Sra.' if relacion_tutor == 'MADRE' else ('Sr.' if relacion_tutor == 'PADRE' else 'Estimado/a')
-
-        telefono_destino = (getattr(est, 'telefono_tutor', None) or est.usuario.telefono or '').strip()
-        motivos_str = "\n".join([f"   • {f}" for f in factores_riesgo]) if factores_riesgo else "   • Ninguna observación de riesgo"
-
-        if en_riesgo:
-            whatsapp_msg = (
-                f"📋 *CITACIÓN ACADÉMICA — EduSmart*\n"
-                f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
-                f"{tratamiento} *{tutor_nombre}*:\n\n"
-                f"Le saluda cordialmente el/la profesor(a) *{docente_nombre}*, docente de la materia *{materia_label}*.\n\n"
-                f"Me dirijo a usted como responsable del/la estudiante *{est.usuario.nombre_completo}* para hacerle llegar formalmente una *CITACIÓN URGENTE* por motivos académicos:\n\n"
-                f"*📌 Observaciones detectadas:*\n"
-                f"{motivos_str}\n\n"
-                f"*📊 Resumen del Estudiante:*\n"
-                f"• Tareas entregadas: {entregas_count} de {total_t}\n"
-                f"• Tareas pendientes / sin entregar: {total_t - entregas_count}\n"
-                f"• Promedio acumulado: {promedio if promedio is not None else 'Sin notas'} / 100 pts\n"
-                f"• Nivel de alerta: {'🔴 RIESGO ALTO (Reprobación inminente)' if nivel_riesgo == 'ALTO' else '🟠 RIESGO MEDIO'}\n\n"
-                f"⚠️ *Solicitud del Docente:*\n"
-                f"Le solicito amablemente comunicarse conmigo o acercarse a la institución a la brevedad posible para coordinar un plan de regularización, entrega de tareas y nivelación antes del cierre de calificaciones.\n\n"
-                f"Atentamente,\n"
-                f"*{docente_nombre}*\n"
-                f"_Docente de {materia_label} — Plataforma EduSmart_"
+        if not espacio:
+            codigo = f"MAT{materia.id}{uuid.uuid4().hex[:6].upper()}"[:20]
+            curso_label = f"{materia.curso.grado} {materia.curso.paralelo}".strip()
+            espacio = Espacio.objects.create(
+                nombre=f"{materia.nombre} - {curso_label}"[:150],
+                descripcion=f"Cuaderno y actividades de {materia.nombre}",
+                codigo=codigo,
+                docente=docente,
+                colegio=materia.curso.colegio,
+                curso=materia.curso,
+                materia=materia,
             )
-        else:
-            whatsapp_msg = (
-                f"📊 *REPORTE ACADÉMICO — EduSmart*\n"
-                f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
-                f"{tratamiento} *{tutor_nombre}*:\n\n"
-                f"Le saluda el/la profesor(a) *{docente_nombre}*, docente de la materia *{materia_label}*.\n\n"
-                f"Le comparto el informe de seguimiento de su hijo/a *{est.usuario.nombre_completo}*:\n"
-                f"• Tareas entregadas: {entregas_count} de {total_t}\n"
-                f"• Promedio actual: {promedio if promedio is not None else 'Sin notas'} / 100 pts\n"
-                f"• Cumplimiento: {cumplimiento}%\n"
-                f"• Desempeño: {estado_ac}\n\n"
-                f"Agradezco su constante apoyo y acompañamiento en su proceso formativo.\n\n"
-                f"Atentamente,\n"
-                f"*{docente_nombre}*\n"
-                f"_Docente de {materia_label} — Plataforma EduSmart_"
+            estudiantes_curso = Estudiante.objects.filter(cursos_inscritos__curso=materia.curso)
+            MiembroEspacio.objects.bulk_create(
+                [MiembroEspacio(espacio=espacio, estudiante=est) for est in estudiantes_curso],
+                ignore_conflicts=True
+            )
+        return espacio, None
+
+    return None, 'Debe indicar materia_id o espacio_id.'
+
+
+def _aplicar_accion_celda_planilla(
+    tarea,
+    estudiante,
+    docente,
+    usuario,
+    accion='calificar',
+    nota=None,
+    retroalimentacion=None,
+    motivo='',
+    actualizar_retro=False,
+    notify=True,
+):
+    accion_norm = (accion or 'calificar').strip().lower()
+    now_dt = timezone.now()
+
+    if nota is not None and str(nota).strip() != '' and accion_norm in ('calificar', 'presento', 'atrasado', 'no_presento'):
+        try:
+            nota_val = float(nota)
+        except (TypeError, ValueError):
+            raise ValueError('La calificación debe ser un número entre 0 y 100.')
+        if nota_val < 0 or nota_val > 100:
+            raise ValueError('La nota debe estar entre 0 y 100.')
+
+        entrega, created = Entrega.objects.get_or_create(
+            tarea=tarea,
+            estudiante=estudiante,
+            defaults={
+                'estado': 'CALIFICADO',
+                'fecha_entrega': min(now_dt, tarea.fecha_limite) if accion_norm != 'atrasado' else now_dt,
+                'observaciones': 'Registro desde planilla docente'
+            }
+        )
+        cal_existente = Calificacion.objects.filter(entrega=entrega).first()
+        motivo_final = (motivo or '').strip() or (
+            'No presentó actividad (nota 0)' if (accion_norm == 'no_presento' and nota_val == 0)
+            else ('Calificación inicial en planilla' if not cal_existente else 'Corrección de nota en planilla')
+        )
+        guardar_o_actualizar_calificacion(
+            entrega=entrega,
+            docente=docente,
+            usuario=usuario,
+            nota=nota_val,
+            retroalimentacion=retroalimentacion,
+            motivo=motivo_final,
+            actualizar_retro=actualizar_retro,
+            es_edicion=not created and cal_existente is not None,
+            notify=notify,
+        )
+        return 'calificado'
+
+    if accion_norm in ('calificar', 'limpiar'):
+        entrega = Entrega.objects.filter(tarea=tarea, estudiante=estudiante).first()
+        if entrega:
+            Calificacion.objects.filter(entrega=entrega).delete()
+            if entrega.archivo or entrega.archivo_url:
+                entrega.estado = 'ENTREGADO'
+                entrega._skip_progress = True
+                entrega.save(update_fields=['estado'])
+            else:
+                entrega.delete()
+        recalcular_todo_estudiante(
+            estudiante,
+            tarea=tarea,
+            docente=docente,
+            usuario=usuario,
+            motivo=motivo or 'Registro limpiado en planilla',
+        )
+        return 'limpiado'
+
+    if accion_norm == 'presento':
+        fecha_segura = min(now_dt, tarea.fecha_limite)
+        entrega, created = Entrega.objects.get_or_create(
+            tarea=tarea,
+            estudiante=estudiante,
+            defaults={
+                'estado': 'ENTREGADO',
+                'fecha_entrega': fecha_segura,
+                'observaciones': 'Presentó actividad (registro planilla)'
+            }
+        )
+        if not created and not Calificacion.objects.filter(entrega=entrega).exists():
+            entrega.estado = 'ENTREGADO'
+            entrega.fecha_entrega = fecha_segura
+            entrega._skip_progress = True
+            entrega.save(update_fields=['estado', 'fecha_entrega'])
+        estudiante.actualizar_progreso()
+        return 'presento'
+
+    if accion_norm == 'atrasado':
+        fecha_atraso = max(now_dt, tarea.fecha_limite + timedelta(minutes=1))
+        entrega, created = Entrega.objects.get_or_create(
+            tarea=tarea,
+            estudiante=estudiante,
+            defaults={
+                'estado': 'ATRASADO',
+                'fecha_entrega': fecha_atraso,
+                'observaciones': 'Entregado con retraso (registro planilla)'
+            }
+        )
+        if not created and not Calificacion.objects.filter(entrega=entrega).exists():
+            entrega.estado = 'ATRASADO'
+            entrega.fecha_entrega = fecha_atraso
+            entrega._skip_progress = True
+            entrega.save(update_fields=['estado', 'fecha_entrega'])
+        estudiante.actualizar_progreso()
+        return 'atrasado'
+
+    if accion_norm == 'no_presento':
+        entrega, _ = Entrega.objects.get_or_create(
+            tarea=tarea,
+            estudiante=estudiante,
+            defaults={
+                'estado': 'VENCIDA',
+                'fecha_entrega': now_dt,
+                'observaciones': 'No presentó actividad (registro planilla)'
+            }
+        )
+        Calificacion.objects.filter(entrega=entrega).delete()
+        entrega.estado = 'VENCIDA'
+        entrega._skip_progress = True
+        entrega.save(update_fields=['estado'])
+        recalcular_todo_estudiante(
+            estudiante,
+            tarea=tarea,
+            docente=docente,
+            usuario=usuario,
+            motivo=motivo or 'Marcado como No presentó en planilla',
+        )
+        return 'no_presento'
+
+    raise ValueError(f"Acción de planilla no reconocida: {accion_norm}")
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def api_planilla_crear_tarea(request):
+    """Crea una nueva columna de actividad/tarea directamente desde la planilla Excel del docente."""
+    user = request.user
+    if user.rol != 'DOCENTE' or not hasattr(user, 'perfil_docente'):
+        return Response({'error': 'Acceso exclusivo para docentes.'}, status=status.HTTP_403_FORBIDDEN)
+
+    data = request.data
+    titulo = (data.get('titulo') or '').strip()
+    if not titulo:
+        return Response({'error': 'El título de la actividad o tarea es obligatorio.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    espacio, err_msg = _obtener_o_crear_espacio_materia(
+        user,
+        materia_id=data.get('materia_id'),
+        espacio_id=data.get('espacio_id')
+    )
+    if err_msg:
+        return Response({'error': err_msg}, status=status.HTTP_403_FORBIDDEN if 'autorización' in err_msg or 'asignad' in err_msg else status.HTTP_400_BAD_REQUEST)
+
+    try:
+        puntaje_maximo = int(data.get('puntaje_maximo') or 100)
+        if puntaje_maximo < 1 or puntaje_maximo > 100:
+            return Response({'error': 'El puntaje máximo debe estar entre 1 y 100.'}, status=status.HTTP_400_BAD_REQUEST)
+    except (TypeError, ValueError):
+        return Response({'error': 'Puntaje máximo inválido.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        fecha_limite = _parse_fecha_limite_planilla(data.get('fecha_limite'))
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    now_dt = timezone.now()
+    fecha_pub = min(now_dt, fecha_limite - timedelta(minutes=1))
+
+    tarea = Tarea.objects.create(
+        espacio=espacio,
+        docente=user.perfil_docente,
+        titulo=titulo[:200],
+        descripcion=(data.get('descripcion') or f'Registro en planilla de {espacio.nombre}').strip(),
+        indicaciones=(data.get('indicaciones') or '').strip(),
+        puntaje_maximo=puntaje_maximo,
+        fecha_publicacion=fecha_pub,
+        fecha_limite=fecha_limite,
+        estado='PUBLICADA'
+    )
+
+    estado_inicial = (data.get('estado_inicial') or 'vacio').strip().lower()
+    nota_inicial = data.get('nota_inicial')
+    if estado_inicial in ('presento', 'calificar'):
+        estudiantes = _obtener_estudiantes_para_espacio(espacio)
+        for est in estudiantes:
+            _aplicar_accion_celda_planilla(
+                tarea=tarea,
+                estudiante=est,
+                docente=user.perfil_docente,
+                usuario=user,
+                accion='calificar' if (estado_inicial == 'calificar' and nota_inicial is not None) else 'presento',
+                nota=nota_inicial if estado_inicial == 'calificar' else None,
+                motivo='Inicialización masiva al crear columna en planilla',
+                notify=False,
             )
 
-        clean_phone = ''.join(filter(str.isdigit, telefono_destino))
-        if clean_phone.startswith('0'):
-            clean_phone = clean_phone[1:]
-        if len(clean_phone) == 8 and not clean_phone.startswith('591'):
-            clean_phone = '591' + clean_phone
-        whatsapp_url = f"https://wa.me/{clean_phone}?text={quote(whatsapp_msg)}" if clean_phone else f"https://wa.me/?text={quote(whatsapp_msg)}"
+    return Response({
+        'message': f"Columna '{tarea.titulo}' agregada a la planilla.",
+        'espacio_id': espacio.id,
+        'tarea': _serialize_tarea_planilla(tarea),
+    }, status=status.HTTP_201_CREATED)
 
-        estudiantes_data.append({
-            'estudiante_id': est.id,
-            'nombre': est.usuario.nombre_completo,
-            'email': est.usuario.email,
-            'ru': ru,
-            'telefono': est.usuario.telefono or '',
-            'telefono_tutor': getattr(est, 'telefono_tutor', '') or '',
-            'nombre_tutor': getattr(est, 'nombre_tutor', '') or '',
-            'relacion_tutor': getattr(est, 'relacion_tutor', '') or 'PADRE',
-            'tareas_entregadas': entregas_count,
-            'tareas_pendientes': total_t - entregas_count,
-            'total_tareas': total_t,
-            'porcentaje_cumplimiento': cumplimiento,
-            'promedio': promedio,
-            'estado_academico': estado_ac,
-            'en_riesgo': en_riesgo,
-            'nivel_riesgo': nivel_riesgo,
-            'dias_inactivo': dias_inactivo,
-            'tareas_sin_entregar_seguidas': pendientes_seguidas,
-            'factores_riesgo': factores_riesgo,
-            'whatsapp_url': whatsapp_url,
-            'whatsapp_mensaje': whatsapp_msg,
-            'calificaciones': calificaciones_por_tarea
+
+@api_view(['PATCH', 'DELETE'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def api_planilla_gestionar_tarea(request, tarea_id):
+    """Permite renombrar/ajustar fecha o eliminar una columna de tarea desde la planilla Excel."""
+    user = request.user
+    if user.rol != 'DOCENTE' or not hasattr(user, 'perfil_docente'):
+        return Response({'error': 'Acceso exclusivo para docentes.'}, status=status.HTTP_403_FORBIDDEN)
+
+    tarea = get_object_or_404(Tarea, id=tarea_id)
+    permiso_ok, err_msg = verificar_permiso_docente(user, tarea=tarea)
+    if not permiso_ok:
+        return Response({'error': err_msg}, status=status.HTTP_403_FORBIDDEN)
+
+    if request.method == 'PATCH':
+        data = request.data
+        if 'titulo' in data:
+            nuevo_titulo = (data.get('titulo') or '').strip()
+            if not nuevo_titulo:
+                return Response({'error': 'El título no puede estar vacío.'}, status=status.HTTP_400_BAD_REQUEST)
+            tarea.titulo = nuevo_titulo[:200]
+        if 'descripcion' in data:
+            tarea.descripcion = (data.get('descripcion') or '').strip()
+        if 'puntaje_maximo' in data:
+            try:
+                pmax = int(data.get('puntaje_maximo'))
+                if pmax < 1 or pmax > 100:
+                    return Response({'error': 'Puntaje máximo debe estar entre 1 y 100.'}, status=status.HTTP_400_BAD_REQUEST)
+                tarea.puntaje_maximo = pmax
+            except (TypeError, ValueError):
+                return Response({'error': 'Puntaje máximo inválido.'}, status=status.HTTP_400_BAD_REQUEST)
+        if 'fecha_limite' in data and data.get('fecha_limite'):
+            try:
+                nueva_fecha = _parse_fecha_limite_planilla(data.get('fecha_limite'))
+            except ValueError as exc:
+                return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            tarea.fecha_limite = nueva_fecha
+            if tarea.fecha_publicacion and nueva_fecha < tarea.fecha_publicacion:
+                tarea.fecha_publicacion = nueva_fecha - timedelta(minutes=1)
+        tarea.save()
+        return Response({
+            'message': f"Actividad '{tarea.titulo}' actualizada.",
+            'tarea': _serialize_tarea_planilla(tarea),
         })
 
-    return sorted(estudiantes_data, key=lambda x: x['nombre'])
+    # DELETE
+    titulo = tarea.titulo
+    estudiantes_afectados = _obtener_estudiantes_para_espacio(tarea.espacio)
+    tarea.delete()
+    for est in estudiantes_afectados:
+        recalcular_todo_estudiante(est)
+
+    return Response({'message': f"Columna '{titulo}' eliminada y promedios recalculados."})
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def api_planilla_actualizar_celda(request):
+    """Guarda al instante una celda (presentación, nota 0-100, retraso, no presentó u observación) de la planilla."""
+    user = request.user
+    if user.rol != 'DOCENTE' or not hasattr(user, 'perfil_docente'):
+        return Response({'error': 'Acceso exclusivo para docentes.'}, status=status.HTTP_403_FORBIDDEN)
+
+    data = request.data
+    tarea_id = data.get('tarea_id')
+    estudiante_id = data.get('estudiante_id')
+    if not tarea_id or not estudiante_id:
+        return Response({'error': 'Faltan tarea_id y estudiante_id.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    tarea = get_object_or_404(Tarea, id=tarea_id)
+    estudiante = get_object_or_404(Estudiante, id=estudiante_id)
+
+    permiso_ok, err_msg = verificar_permiso_docente(user, tarea=tarea, estudiante=estudiante)
+    if not permiso_ok:
+        return Response({'error': err_msg}, status=status.HTTP_403_FORBIDDEN)
+
+    try:
+        resultado = _aplicar_accion_celda_planilla(
+            tarea=tarea,
+            estudiante=estudiante,
+            docente=user.perfil_docente,
+            usuario=user,
+            accion=data.get('accion', 'calificar'),
+            nota=data.get('nota'),
+            retroalimentacion=data.get('retroalimentacion') if 'retroalimentacion' in data else None,
+            motivo=data.get('motivo', ''),
+            actualizar_retro='retroalimentacion' in data,
+            notify=bool(data.get('notificar', True)),
+        )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    tareas_esp = list(Tarea.objects.filter(espacio=tarea.espacio, estado='PUBLICADA').order_by('fecha_publicacion', 'id'))
+    all_entregas = {
+        (e.estudiante_id, e.tarea_id): e
+        for e in Entrega.objects.filter(tarea__espacio=tarea.espacio, estudiante=estudiante).select_related(
+            'calificacion', 'calificacion__retroalimentacion'
+        )
+    }
+    resumen_est = _build_student_entry_excel(
+        est=estudiante,
+        espacio=tarea.espacio,
+        tareas=tareas_esp,
+        all_entregas=all_entregas,
+        docente_usuario=user,
+    )
+
+    return Response({
+        'message': f"Registro guardado ({resultado}).",
+        'resultado': resultado,
+        'estudiante_id': estudiante.id,
+        'tarea_id': tarea.id,
+        'resumen_estudiante': resumen_est,
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def api_planilla_lote(request):
+    """Aplica cambios en lote sobre una columna de tarea (ej. marcar todos Presentó o calificar vacíos)."""
+    user = request.user
+    if user.rol != 'DOCENTE' or not hasattr(user, 'perfil_docente'):
+        return Response({'error': 'Acceso exclusivo para docentes.'}, status=status.HTTP_403_FORBIDDEN)
+
+    data = request.data
+    tarea_id = data.get('tarea_id')
+    items = data.get('items') or []
+    motivo_global = (data.get('motivo') or 'Registro masivo en planilla Excel').strip()
+
+    if not tarea_id or not isinstance(items, list) or len(items) == 0:
+        return Response({'error': 'Debe indicar tarea_id y al menos un estudiante en items.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    tarea = get_object_or_404(Tarea, id=tarea_id)
+    permiso_ok, err_msg = verificar_permiso_docente(user, tarea=tarea)
+    if not permiso_ok:
+        return Response({'error': err_msg}, status=status.HTTP_403_FORBIDDEN)
+
+    est_ids = [it.get('estudiante_id') for it in items if it.get('estudiante_id')]
+    est_map = {e.id: e for e in Estudiante.objects.filter(id__in=est_ids).select_related('usuario')}
+
+    procesados = 0
+    for it in items:
+        est = est_map.get(it.get('estudiante_id'))
+        if not est:
+            continue
+        ok_est, err_est = verificar_permiso_docente(user, tarea=tarea, estudiante=est)
+        if not ok_est:
+            return Response({'error': err_est}, status=status.HTTP_403_FORBIDDEN)
+        try:
+            _aplicar_accion_celda_planilla(
+                tarea=tarea,
+                estudiante=est,
+                docente=user.perfil_docente,
+                usuario=user,
+                accion=it.get('accion', 'calificar'),
+                nota=it.get('nota'),
+                retroalimentacion=it.get('retroalimentacion') if 'retroalimentacion' in it else None,
+                motivo=it.get('motivo') or motivo_global,
+                actualizar_retro='retroalimentacion' in it,
+                notify=False,
+            )
+            procesados += 1
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    return Response({
+        'message': f"Se actualizaron {procesados} registros en '{tarea.titulo}'.",
+        'procesados': procesados,
+        'tarea_id': tarea.id,
+    })
 
 
 # ==============================================================================

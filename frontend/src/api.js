@@ -234,6 +234,14 @@ export const commonAPI = {
   listaExcel: () => apiFetch('/api/v2/docente/lista-excel/'),
 };
 
+export const planillaAPI = {
+  crearTarea: (data) => apiFetch('/api/v2/docente/planilla/tarea/', { method: 'POST', body: JSON.stringify(data) }),
+  editarTarea: (tareaId, data) => apiFetch(`/api/v2/docente/planilla/tarea/${tareaId}/`, { method: 'PATCH', body: JSON.stringify(data) }),
+  eliminarTarea: (tareaId) => apiFetch(`/api/v2/docente/planilla/tarea/${tareaId}/`, { method: 'DELETE' }),
+  actualizarCelda: (data) => apiFetch('/api/v2/docente/planilla/celda/', { method: 'POST', body: JSON.stringify(data) }),
+  actualizarLote: (data) => apiFetch('/api/v2/docente/planilla/lote/', { method: 'POST', body: JSON.stringify(data) }),
+};
+
 // ==============================================================================
 // GESTOR DE AVANCE DE TEMAS
 // ==============================================================================
