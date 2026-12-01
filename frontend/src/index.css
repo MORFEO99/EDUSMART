@@ -268,17 +268,23 @@ input, textarea, select {
 
 /* Category group */
 .sidebar-category-group {
-  margin-bottom: 10px;
+  margin-bottom: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
-/* Category label — like the reference video "MENÚ PRINCIPAL", "PROCESOS ACADÉMICOS" */
+.sidebar-category-group:last-child {
+  border-bottom: none;
+}
+
+/* Category label */
 .sidebar-category-label {
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 800;
-  letter-spacing: 0.9px;
-  color: rgba(255,255,255,0.3);
+  letter-spacing: 1px;
+  color: rgba(255,255,255,0.42);
   text-transform: uppercase;
-  padding: 6px 14px 4px;
+  padding: 8px 14px 6px;
   user-select: none;
 }
 
@@ -287,6 +293,7 @@ input, textarea, select {
   align-items: center;
   gap: 12px;
   padding: 8px 14px;
+  margin-bottom: 2px;
   border-radius: var(--radius-sm);
   color: #94A3B8;
   font-size: 13px;
@@ -296,6 +303,17 @@ input, textarea, select {
   position: relative;
   text-align: left;
   width: 100%;
+  outline: none;
+}
+
+.nav-item:focus,
+.nav-item:focus-visible {
+  outline: none;
+  background: transparent;
+}
+
+.nav-item:focus-visible {
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.45);
 }
 
 .nav-item:hover {
@@ -305,9 +323,9 @@ input, textarea, select {
 }
 
 .nav-item.active {
-  background: rgba(37, 99, 235, 0.16);
+  background: rgba(37, 99, 235, 0.18);
   color: #FFFFFF;
-  border-left: 3px solid var(--edu-cyan-accent);
+  box-shadow: inset 3px 0 0 var(--edu-cyan-accent);
   font-weight: 700;
 }
 

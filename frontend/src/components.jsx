@@ -59,25 +59,35 @@ export function EdusmartLogo({ size = 34, showText = true, subtitle = true }) {
 export function Sidebar({ user, activeSection, onNavigate, onLogout, notifCount = 0, isOpen = false, onCloseMobile }) {
   const role = user?.rol || 'ESTUDIANTE';
 
-  // Navegación organizada por categorías — igual que el video de referencia
+  // Navegación organizada por flujo de trabajo del docente
   const NAV_DOCENTE = [
     {
       category: 'MENÚ PRINCIPAL',
       items: [
         { id: 'dashboard',   label: 'Inicio',                 icon: LayoutDashboard },
         { id: 'colegios',    label: 'Mis Colegios y Cursos',  icon: School },
+        { id: 'lista-excel', label: 'Lista de Estudiantes',   icon: Users },
       ]
     },
     {
-      category: 'GESTIÓN ACADÉMICA',
+      category: 'ENSEÑANZA',
       items: [
-        { id: 'tareas',          label: 'Tareas',                 icon: CheckSquare },
-        { id: 'evaluaciones-ia', label: 'Evaluaciones IA',        icon: Sparkles },
-        { id: 'entregas',        label: 'Entregas',               icon: Inbox },
-        { id: 'resultados',      label: 'Resultados y Notas',     icon: FileSpreadsheet },
-        { id: 'seguimiento',     label: 'Seguimiento Alumnos',    icon: UsersRound },
-        { id: 'reportes',        label: 'Reportes',               icon: FileText },
-        { id: 'lista-excel',     label: 'Lista Estudiantes',      icon: Users },
+        { id: 'tareas',          label: 'Tareas',            icon: CheckSquare },
+        { id: 'evaluaciones-ia', label: 'Evaluaciones IA',   icon: Sparkles },
+      ]
+    },
+    {
+      category: 'EVALUACIÓN',
+      items: [
+        { id: 'entregas',   label: 'Entregas',           icon: Inbox },
+        { id: 'resultados', label: 'Resultados y Notas', icon: FileSpreadsheet },
+      ]
+    },
+    {
+      category: 'SEGUIMIENTO',
+      items: [
+        { id: 'seguimiento', label: 'Seguimiento Alumnos', icon: UsersRound },
+        { id: 'reportes',    label: 'Reportes',            icon: FileText },
       ]
     },
   ];
