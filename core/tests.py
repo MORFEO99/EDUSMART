@@ -818,6 +818,27 @@ class AIDocumentQuizGenerationTestCase(TestCase):
         self.assertEqual(res_sub.status_code, 200)
         self.assertEqual(res_sub.json()['puntaje'], 100.0)
         self.assertTrue(res_sub.json()['aprobado'])
+        self.assertGreaterEqual(res_sub.json()['notificaciones_eliminadas'], 1)
+        self.assertFalse(
+            Notificacion.objects.filter(usuario=self.user_est, mensaje__icontains='La Fotosíntesis').exists()
+        )
+
+        # Boletín del estudiante refleja automáticamente la nota de Evaluación IA
+        res_bol = self.client.get('/api/student/boletin/?trimestre=all')
+        self.assertEqual(res_bol.status_code, 200)
+        mat_bol = next(m for m in res_bol.json()['materias'] if m['materia'] == 'Biología')
+        self.assertEqual(mat_bol['nota_evaluaciones_ia'], 100.0)
+
+        # Planilla Excel del docente muestra apartado Evaluación IA con la nota del estudiante
+        self.client.force_login(self.user_doc)
+        res_excel = self.client.get('/api/v2/docente/lista-excel/')
+        self.assertEqual(res_excel.status_code, 200)
+        mat_excel = res_excel.json()['colegios'][0]['cursos'][0]['materias'][0]
+        self.assertIn(practica_id, [ev['practica_id'] for ev in mat_excel['evaluaciones_ia']])
+        est_row = mat_excel['estudiantes'][0]
+        self.assertEqual(est_row['evaluacion_ia_promedio'], 100.0)
+        self.assertEqual(est_row['evaluaciones_ia_completadas'], 1)
+        self.assertEqual(est_row['evaluaciones_ia'][0]['nota'], 100.0)
 
     def test_upload_recurso_with_txt_and_miembro_espacio_without_estudiantecurso(self):
         from django.core.files.uploadedfile import SimpleUploadedFile

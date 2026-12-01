@@ -339,6 +339,26 @@ def api_practica_submit(request, practica_id):
         tiempo_empleado_segundos=tiempo_empleado
     )
 
+    # Eliminar notificaciones pendientes de esta evaluación IA para que desaparezca de las notificaciones del estudiante
+    notifs_eliminadas = 0
+    try:
+        tema_titulo = (practica.tema.titulo or '').strip() if practica.tema_id else ''
+        mat_nombre = (practica.materia.nombre or '').strip() if practica.materia_id else ''
+        q_notif = Q()
+        if tema_titulo and mat_nombre:
+            q_notif |= (Q(mensaje__icontains=tema_titulo) & Q(mensaje__icontains=mat_nombre))
+        elif tema_titulo:
+            q_notif |= Q(mensaje__icontains=tema_titulo)
+        if practica.titulo:
+            q_notif |= Q(mensaje__icontains=practica.titulo)
+        if q_notif:
+            notifs_eliminadas, _ = Notificacion.objects.filter(
+                usuario=request.user,
+                tipo='AVISO_NUEVO',
+            ).filter(q_notif).delete()
+    except Exception:
+        pass
+
     # Recompensar con XP y EduCoins si aprobó
     xp_ganado = 0
     coins_ganados = 0
@@ -391,6 +411,7 @@ def api_practica_submit(request, practica_id):
         'coins_ganados': coins_ganados,
         'nuevo_total_xp': request.user.points,
         'nuevo_total_coins': request.user.coins,
+        'notificaciones_eliminadas': notifs_eliminadas,
     })
 
 

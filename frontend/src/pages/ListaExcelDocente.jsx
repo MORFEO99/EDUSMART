@@ -806,6 +806,7 @@ export default function ListaExcelDocente({ onNavigate, refreshKey = 0, lastCrea
   const [showCreateColModal, setShowCreateColModal] = useState(false);
   const [columnMenuTarget, setColumnMenuTarget] = useState(null);
   const [cellDetailTarget, setCellDetailTarget] = useState(null); // { estudiante, tarea, cal }
+  const [iaDetailTarget, setIaDetailTarget] = useState(null); // { estudiante, evaluacion }
   const inputRefs = useRef({});
   const tableScrollRef = useRef(null);
   const suppressedBlurKeyRef = useRef(null);
@@ -1005,6 +1006,16 @@ export default function ListaExcelDocente({ onNavigate, refreshKey = 0, lastCrea
     if (trimestreFiltro === 'todos') return todasLasTareas;
     return todasLasTareas.filter(t => String(t.trimestre || '') === trimestreFiltro);
   }, [todasLasTareas, trimestreFiltro]);
+
+  // Evaluaciones / Retroalimentación IA de la materia actual
+  const todasLasEvaluacionesIa = useMemo(() => {
+    return Array.isArray(materiaActual?.evaluaciones_ia) ? materiaActual.evaluaciones_ia : [];
+  }, [materiaActual]);
+
+  const evalsIaVisibles = useMemo(() => {
+    if (trimestreFiltro === 'todos') return todasLasEvaluacionesIa;
+    return todasLasEvaluacionesIa.filter(e => String(e.trimestre || '') === trimestreFiltro);
+  }, [todasLasEvaluacionesIa, trimestreFiltro]);
 
   // Estudiantes y Métricas
   const estudiantesMateria = useMemo(() => {
@@ -1322,6 +1333,10 @@ export default function ListaExcelDocente({ onNavigate, refreshKey = 0, lastCrea
       (est.calificaciones || []).forEach(cal => {
         base[`Tarea: ${cal.tarea_titulo}`] = cal.nota != null ? `${cal.nota}/100` : cal.estado;
       });
+      (est.evaluaciones_ia || []).forEach(ev => {
+        base[`Evaluación IA: ${ev.tema_titulo}`] = ev.nota != null ? `${ev.nota}/100` : 'Pendiente';
+      });
+      base['Evaluación IA (Promedio)'] = est.evaluacion_ia_promedio != null ? `${est.evaluacion_ia_promedio}/100` : 'Sin rendir';
       return base;
     });
     const filename = `Planilla_${colegioActual.colegio_nombre}_${cursoActual.curso_nombre}_${materiaActual.materia_nombre}.csv`.replace(/\s+/g, '_');
@@ -2091,6 +2106,49 @@ export default function ListaExcelDocente({ onNavigate, refreshKey = 0, lastCrea
                       </th>
                     )}
 
+                    {/* Columnas individuales de Evaluaciones IA */}
+                    {evalsIaVisibles.map((ev, idx) => (
+                      <th
+                        key={`ia_th_${ev.practica_id}`}
+                        style={{
+                          ...thStyle,
+                          minWidth: 132,
+                          maxWidth: 165,
+                          padding: '6px 8px',
+                          background: '#EEF2FF',
+                          color: '#3730A3',
+                        }}
+                        title={`Evaluación IA: ${ev.titulo}`}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                          <span style={{ fontSize: 10, fontWeight: 800, color: '#4F46E5', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                            <Sparkles size={10} /> IA{idx + 1} {ev.fecha_corta ? `· ${ev.fecha_corta}` : ''}
+                          </span>
+                          {ev.trimestre && (
+                            <span style={{ background: '#DDD6FE', color: '#4C1D95', fontSize: 9.5, padding: '1px 4px', borderRadius: 4, fontWeight: 800 }}>
+                              {ev.trimestre}T
+                            </span>
+                          )}
+                        </div>
+                        <div style={{
+                          fontSize: 11, fontWeight: 700, color: '#312E81', textTransform: 'none', letterSpacing: 0,
+                          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 2, textAlign: 'left'
+                        }}>
+                          {ev.tema_titulo}
+                        </div>
+                      </th>
+                    ))}
+
+                    {/* Columna consolidada de Evaluación IA */}
+                    <th
+                      style={{ ...thStyle, minWidth: 122, background: '#E0E7FF', color: '#312E81' }}
+                      title="Promedio automático obtenido por el estudiante en sus evaluaciones/retroalimentaciones con IA"
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <Sparkles size={11} color="#4F46E5" /> Evaluación IA
+                      </span>
+                    </th>
+
                     <th style={{ ...thStyle, minWidth: 175, background: '#F1F5F9', textAlign: 'center' }}>
                       Acciones / Reporte
                     </th>
@@ -2103,6 +2161,7 @@ export default function ListaExcelDocente({ onNavigate, refreshKey = 0, lastCrea
                     const rowBg = esRiesgo ? '#FEF2F2' : (rowIdx % 2 === 0 ? '#FFFFFF' : '#F8FAFC');
                     const notaColor = est.promedio == null ? '#64748B' : (est.promedio >= 90 ? '#059669' : (est.promedio >= 51 ? '#1D4ED8' : '#DC2626'));
                     const calMap = new Map((est.calificaciones || []).map(c => [c.tarea_id, c]));
+                    const iaMap = new Map((est.evaluaciones_ia || []).map(ev => [ev.practica_id, ev]));
 
                     return (
                       <tr key={est.estudiante_id} style={{ background: rowBg }}>
@@ -2291,6 +2350,58 @@ export default function ListaExcelDocente({ onNavigate, refreshKey = 0, lastCrea
                           </td>
                         )}
 
+                        {/* Notas individuales de Evaluaciones IA */}
+                        {evalsIaVisibles.map(ev => {
+                          const evEst = iaMap.get(ev.practica_id);
+                          const notaIa = evEst?.nota;
+                          return (
+                            <td key={`ia_td_${est.estudiante_id}_${ev.practica_id}`} style={{ ...tdStyle, background: '#FAF5FF', padding: '5px 8px' }}>
+                              {notaIa != null ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setIaDetailTarget({ estudiante: est, evaluacion: evEst })}
+                                  title="Clic para ver detalle y retroalimentación de esta evaluación IA"
+                                  style={{
+                                    border: `1px solid ${evEst.aprobado ? '#86EFAC' : '#FDE68A'}`,
+                                    background: evEst.aprobado ? '#DCFCE7' : '#FEF3C7',
+                                    color: evEst.aprobado ? '#166534' : '#92400E',
+                                    borderRadius: 6, padding: '3px 8px', cursor: 'pointer',
+                                    display: 'inline-flex', flexDirection: 'column', alignItems: 'center', lineHeight: 1.15
+                                  }}
+                                >
+                                  <span style={{ fontWeight: 900, fontSize: 12.5 }}>{notaIa}</span>
+                                  {evEst.aciertos && (
+                                    <span style={{ fontSize: 9.5, fontWeight: 700, opacity: 0.85 }}>{evEst.aciertos}</span>
+                                  )}
+                                </button>
+                              ) : (
+                                <span style={{ fontSize: 11, color: '#94A3B8', fontStyle: 'italic' }}>Pendiente</span>
+                              )}
+                            </td>
+                          );
+                        })}
+
+                        {/* Promedio consolidado de Evaluación IA */}
+                        <td style={{ ...tdStyle, background: '#EEF2FF' }}>
+                          {est.evaluacion_ia_promedio != null ? (
+                            <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', lineHeight: 1.15 }}>
+                              <span style={{
+                                fontSize: 13.5, fontWeight: 900,
+                                color: est.evaluacion_ia_promedio >= 90 ? '#059669' : (est.evaluacion_ia_promedio >= 51 ? '#3730A3' : '#DC2626')
+                              }}>
+                                {est.evaluacion_ia_promedio}
+                              </span>
+                              {est.evaluaciones_ia_total > 0 && (
+                                <span style={{ fontSize: 9.5, color: '#4338CA', fontWeight: 700 }}>
+                                  {est.evaluaciones_ia_completadas}/{est.evaluaciones_ia_total} rend.
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span style={{ fontSize: 12.5, color: '#94A3B8', fontWeight: 700 }}>—</span>
+                          )}
+                        </td>
+
                         {/* Acciones por estudiante */}
                         <td style={{ ...tdStyle, textAlign: 'center', whiteSpace: 'nowrap' }}>
                           <button
@@ -2418,6 +2529,23 @@ export default function ListaExcelDocente({ onNavigate, refreshKey = 0, lastCrea
                       );
                     })}
                     {tareasVisibles.length === 0 && <td style={tdStyle}></td>}
+                    {evalsIaVisibles.map(ev => {
+                      const notasIa = estudiantesFiltrados
+                        .map(e => (e.evaluaciones_ia || []).find(x => x.practica_id === ev.practica_id)?.nota)
+                        .filter(n => n != null);
+                      const promIa = notasIa.length > 0 ? (notasIa.reduce((a, b) => a + b, 0) / notasIa.length).toFixed(1) : '—';
+                      return (
+                        <td key={`ia_ft_${ev.practica_id}`} style={{ ...tdStyle, fontWeight: 800, color: '#3730A3', background: '#EEF2FF' }}>
+                          {promIa} <span style={{ fontSize: 10, color: '#64748B', fontWeight: 600 }}>({notasIa.length})</span>
+                        </td>
+                      );
+                    })}
+                    <td style={{ ...tdStyle, fontWeight: 900, fontSize: 13.5, color: '#312E81', background: '#E0E7FF' }}>
+                      {(() => {
+                        const promsIa = estudiantesFiltrados.filter(e => e.evaluacion_ia_promedio != null).map(e => e.evaluacion_ia_promedio);
+                        return promsIa.length > 0 ? (promsIa.reduce((a, b) => a + b, 0) / promsIa.length).toFixed(1) : '—';
+                      })()}
+                    </td>
                     <td style={tdStyle}></td>
                   </tr>
                 </tfoot>
@@ -2625,6 +2753,64 @@ export default function ListaExcelDocente({ onNavigate, refreshKey = 0, lastCrea
           nombreEstudiante={contactoTutorTarget.nombre}
           onClose={() => setContactoTutorTarget(null)}
         />
+      )}
+
+      {iaDetailTarget && (
+        <Modal
+          open={true}
+          onClose={() => setIaDetailTarget(null)}
+          title={`Evaluación IA — ${iaDetailTarget.estudiante?.nombre}`}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ background: '#EEF2FF', border: '1px solid #C7D2FE', borderRadius: 8, padding: '10px 14px' }}>
+              <div style={{ fontSize: 13, fontWeight: 800, color: '#312E81', display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Sparkles size={14} color="#4F46E5" /> {iaDetailTarget.evaluacion?.titulo || iaDetailTarget.evaluacion?.tema_titulo}
+              </div>
+              <div style={{ fontSize: 11.5, color: '#4338CA', marginTop: 4 }}>
+                Tema: <strong>{iaDetailTarget.evaluacion?.tema_titulo}</strong>
+                {iaDetailTarget.evaluacion?.fecha ? ` · Último intento: ${iaDetailTarget.evaluacion.fecha}` : ''}
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+              <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 8, padding: '8px 10px', textAlign: 'center' }}>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: '#64748B' }}>MEJOR NOTA IA</div>
+                <div style={{ fontSize: 20, fontWeight: 900, color: iaDetailTarget.evaluacion?.aprobado ? '#059669' : '#B45309' }}>
+                  {iaDetailTarget.evaluacion?.nota}/100
+                </div>
+              </div>
+              <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 8, padding: '8px 10px', textAlign: 'center' }}>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: '#64748B' }}>ACIERTOS</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: '#1E3A8A' }}>
+                  {iaDetailTarget.evaluacion?.aciertos || '—'}
+                </div>
+              </div>
+              <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 8, padding: '8px 10px', textAlign: 'center' }}>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: '#64748B' }}>INTENTOS</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: '#334155' }}>
+                  {iaDetailTarget.evaluacion?.total_intentos || 1}
+                </div>
+              </div>
+            </div>
+
+            {iaDetailTarget.evaluacion?.retroalimentacion_ia && (
+              <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 8, padding: '10px 12px' }}>
+                <div style={{ fontSize: 11.5, fontWeight: 800, color: '#334155', marginBottom: 4 }}>
+                  Retroalimentación generada por la IA:
+                </div>
+                <p style={{ margin: 0, fontSize: 12.5, color: '#475569', lineHeight: 1.5 }}>
+                  {iaDetailTarget.evaluacion.retroalimentacion_ia}
+                </p>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setIaDetailTarget(null)}>
+                Cerrar
+              </button>
+            </div>
+          </div>
+        </Modal>
       )}
 
     </div>

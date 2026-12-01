@@ -219,6 +219,15 @@ export default function App() {
       .catch(() => setAuthState({ loading: false, user: null, roleInfo: {} }));
   }, []);
 
+  useEffect(() => {
+    if (!authState.user) return undefined;
+    const handleNotifsUpdated = () => {
+      loadNotifications();
+    };
+    window.addEventListener('edusmart:notifs-updated', handleNotifsUpdated);
+    return () => window.removeEventListener('edusmart:notifs-updated', handleNotifsUpdated);
+  }, [authState.user]);
+
   const handleLoginSuccess = (res) => {
     setAuthState({ loading: false, user: res.user, roleInfo: res.role_info || {} });
     setSection('dashboard');

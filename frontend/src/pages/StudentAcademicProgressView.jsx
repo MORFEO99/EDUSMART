@@ -200,10 +200,10 @@ export default function StudentGradesView() {
                       <ArrowUpDown size={12} color="#94A3B8" />
                     </div>
                   </th>
-                  <th style={thStyle} onClick={() => handleSort('nota_evaluaciones_ia')}>
+                  <th style={{ ...thStyle, background: '#EEF2FF', color: '#3730A3' }} onClick={() => handleSort('nota_evaluaciones_ia')}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                      <span>EVALUACIONES IA</span>
-                      <ArrowUpDown size={12} color="#94A3B8" />
+                      <span>EVALUACIÓN IA</span>
+                      <ArrowUpDown size={12} color="#6366F1" />
                     </div>
                   </th>
                   <th style={thStyle} onClick={() => handleSort('nota_examenes')}>
@@ -247,14 +247,36 @@ export default function StudentGradesView() {
                         {mat.nota_practicas ?? 0}
                       </span>
                     </td>
-                    <td style={tdStyle}>
-                      <span
-                        onClick={() => openCellDetail(mat, 'Evaluaciones IA', mat.evaluaciones)}
-                        style={{ color: '#2563EB', cursor: 'pointer', fontWeight: 500 }}
-                        title="Ver detalle de evaluaciones IA"
-                      >
-                        {mat.nota_evaluaciones_ia ?? 0}
-                      </span>
+                    <td style={{ ...tdStyle, background: '#F5F3FF' }}>
+                      {(() => {
+                        const tieneIa = (mat.evaluaciones || []).some(ev => ev.nota !== null);
+                        if (!tieneIa) {
+                          return (
+                            <span
+                              onClick={() => openCellDetail(mat, 'Evaluaciones IA', mat.evaluaciones)}
+                              style={{ color: '#94A3B8', cursor: 'pointer', fontWeight: 500 }}
+                              title="Sin evaluaciones IA completadas aún"
+                            >
+                              —
+                            </span>
+                          );
+                        }
+                        const notaIa = mat.nota_evaluaciones_ia ?? 0;
+                        return (
+                          <span
+                            onClick={() => openCellDetail(mat, 'Evaluaciones IA', mat.evaluaciones)}
+                            style={{
+                              display: 'inline-block', padding: '2px 8px', borderRadius: 6, cursor: 'pointer', fontWeight: 800,
+                              background: notaIa >= 51 ? '#DCFCE7' : '#FEF3C7',
+                              color: notaIa >= 51 ? '#166534' : '#92400E',
+                              border: `1px solid ${notaIa >= 51 ? '#86EFAC' : '#FDE68A'}`
+                            }}
+                            title="Ver detalle de evaluaciones IA"
+                          >
+                            {notaIa} / 100
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td style={tdStyle}>
                       <span

@@ -37,14 +37,14 @@ export default function StudentPracticeView({ onNavigate }) {
     setTimeout(() => setToastMessage(null), 4000);
   };
 
-  // Evaluaciones divididas por estado
-  const pendientesPorHacer = practicas.filter(p => !p.aprobado);
-  const aprobadas = practicas.filter(p => p.aprobado);
+  // Evaluaciones divididas por estado: cualquier quiz ya rendido pasa a Realizadas con su Nota IA
+  const pendientesPorHacer = practicas.filter(p => (p.total_intentos || 0) === 0);
+  const realizadas = practicas.filter(p => (p.total_intentos || 0) > 0);
 
   const basePracticas = filterTab === 'pendientes'
     ? pendientesPorHacer
-    : filterTab === 'aprobadas'
-    ? aprobadas
+    : filterTab === 'realizadas'
+    ? realizadas
     : practicas;
 
   // Extraer lista única de materias para el filtro
@@ -54,7 +54,7 @@ export default function StudentPracticeView({ onNavigate }) {
     ? basePracticas
     : basePracticas.filter(p => p.materia_nombre === filterMateria);
 
-  const completadas = practicas.filter(p => p.aprobado).length;
+  const completadas = realizadas.length;
   const total = practicas.length;
   const progresoPct = total > 0 ? Math.round((completadas / total) * 100) : 0;
 
@@ -112,7 +112,7 @@ export default function StudentPracticeView({ onNavigate }) {
         </div>
       </div>
 
-      {/* Tabs Principales: Pendientes y Por Hacer vs Aprobadas vs Todas */}
+      {/* Tabs Principales: Pendientes por Hacer vs Realizadas y Notas IA vs Todas */}
       <div style={{ display: 'flex', gap: 8, marginBottom: '1rem', flexWrap: 'wrap' }}>
         <button
           onClick={() => setFilterTab('pendientes')}
@@ -124,19 +124,19 @@ export default function StudentPracticeView({ onNavigate }) {
             boxShadow: filterTab === 'pendientes' ? '0 2px 4px rgba(30,58,138,0.2)' : 'none'
           }}
         >
-          <Clock size={14} /> Evaluaciones Pendientes y Por Hacer ({pendientesPorHacer.length})
+          <Clock size={14} /> Pendientes por Hacer ({pendientesPorHacer.length})
         </button>
         <button
-          onClick={() => setFilterTab('aprobadas')}
+          onClick={() => setFilterTab('realizadas')}
           style={{
             padding: '8px 16px', borderRadius: 8, border: 'none', cursor: 'pointer',
             fontWeight: 700, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6,
-            background: filterTab === 'aprobadas' ? '#059669' : '#F1F5F9',
-            color: filterTab === 'aprobadas' ? '#FFFFFF' : '#475569',
-            boxShadow: filterTab === 'aprobadas' ? '0 2px 4px rgba(5,150,105,0.2)' : 'none'
+            background: filterTab === 'realizadas' ? '#059669' : '#F1F5F9',
+            color: filterTab === 'realizadas' ? '#FFFFFF' : '#475569',
+            boxShadow: filterTab === 'realizadas' ? '0 2px 4px rgba(5,150,105,0.2)' : 'none'
           }}
         >
-          <CheckCircle size={14} /> Evaluaciones Aprobadas ({aprobadas.length})
+          <CheckCircle size={14} /> Realizadas y Notas IA ({realizadas.length})
         </button>
         <button
           onClick={() => setFilterTab('todas')}
@@ -217,15 +217,15 @@ export default function StudentPracticeView({ onNavigate }) {
               <p style={{ margin: '6px auto 0', maxWidth: 480, fontSize: '0.86rem', color: '#64748B' }}>
                 No tienes evaluaciones diagnósticas ni simuladores IA pendientes por hacer en este momento.
               </p>
-              {aprobadas.length > 0 && (
+              {realizadas.length > 0 && (
                 <button
-                  onClick={() => setFilterTab('aprobadas')}
+                  onClick={() => setFilterTab('realizadas')}
                   style={{
                     marginTop: 14, padding: '7px 16px', background: '#F0FDF4', color: '#166534',
                     border: '1px solid #BBF7D0', borderRadius: 8, fontWeight: 700, fontSize: 12, cursor: 'pointer'
                   }}
                 >
-                  Ver mis {aprobadas.length} evaluaciones aprobadas →
+                  Ver mis {realizadas.length} notas de Evaluación IA →
                 </button>
               )}
             </>
@@ -240,7 +240,84 @@ export default function StudentPracticeView({ onNavigate }) {
           )}
         </div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(330px, 1fr))', gap: '1.2rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.4rem' }}>
+          {/* Tabla automática de Nota Evaluación IA */}
+          {realizadas.length > 0 && filterTab !== 'pendientes' && (
+            <div style={{
+              background: '#FFFFFF', borderRadius: '0.9rem', border: '1px solid #C7D2FE',
+              boxShadow: '0 2px 8px rgba(49, 46, 129, 0.06)', overflow: 'hidden'
+            }}>
+              <div style={{
+                padding: '10px 16px', background: '#EEF2FF', borderBottom: '1px solid #C7D2FE',
+                display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8
+              }}>
+                <span style={{ fontSize: 13, fontWeight: 800, color: '#312E81', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <Award size={15} color="#4F46E5" /> Registro de Notas — Evaluación IA
+                </span>
+                <span style={{ fontSize: 11.5, fontWeight: 700, color: '#4338CA' }}>
+                  Sincronizado automáticamente con tu Boletín de Calificaciones
+                </span>
+              </div>
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, textAlign: 'left', minWidth: 640 }}>
+                  <thead>
+                    <tr style={{ background: '#F8FAFC', borderBottom: '1px solid #E2E8F0' }}>
+                      <th style={{ padding: '9px 14px', fontSize: 11, fontWeight: 800, color: '#475569', textTransform: 'uppercase' }}>Materia</th>
+                      <th style={{ padding: '9px 14px', fontSize: 11, fontWeight: 800, color: '#475569', textTransform: 'uppercase' }}>Evaluación / Tema IA</th>
+                      <th style={{ padding: '9px 14px', fontSize: 11, fontWeight: 800, color: '#475569', textTransform: 'uppercase', textAlign: 'center' }}>Intentos</th>
+                      <th style={{ padding: '9px 14px', fontSize: 11, fontWeight: 800, color: '#3730A3', textTransform: 'uppercase', textAlign: 'center', background: '#EEF2FF' }}>Nota Evaluación IA</th>
+                      <th style={{ padding: '9px 14px', fontSize: 11, fontWeight: 800, color: '#475569', textTransform: 'uppercase', textAlign: 'center' }}>Estado</th>
+                      <th style={{ padding: '9px 14px', fontSize: 11, fontWeight: 800, color: '#475569', textTransform: 'uppercase', textAlign: 'center' }}>Acción</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {realizadas
+                      .filter(p => filterMateria === 'todas' || p.materia_nombre === filterMateria)
+                      .map((p, idx) => (
+                        <tr key={`row_${p.id}`} style={{ borderBottom: '1px solid #F1F5F9', background: idx % 2 === 0 ? '#FFFFFF' : '#F8FAFC' }}>
+                          <td style={{ padding: '10px 14px', fontWeight: 700, color: '#1E3A8A' }}>{p.materia_nombre}</td>
+                          <td style={{ padding: '10px 14px', color: '#0F172A', fontWeight: 600 }}>{p.tema_titulo || p.titulo}</td>
+                          <td style={{ padding: '10px 14px', textAlign: 'center', color: '#475569', fontWeight: 700 }}>{p.total_intentos}</td>
+                          <td style={{ padding: '10px 14px', textAlign: 'center', background: '#F5F3FF' }}>
+                            <span style={{
+                              display: 'inline-block', padding: '3px 10px', borderRadius: 6, fontWeight: 900, fontSize: 13,
+                              background: p.aprobado ? '#DCFCE7' : '#FEF3C7',
+                              color: p.aprobado ? '#166534' : '#92400E',
+                              border: `1px solid ${p.aprobado ? '#86EFAC' : '#FDE68A'}`
+                            }}>
+                              {p.mejor_puntaje} / 100
+                            </span>
+                          </td>
+                          <td style={{ padding: '10px 14px', textAlign: 'center' }}>
+                            <span style={{
+                              fontSize: 11, fontWeight: 800, padding: '2px 8px', borderRadius: 10,
+                              background: p.aprobado ? '#ECFDF5' : '#FFFBEB',
+                              color: p.aprobado ? '#059669' : '#B45309'
+                            }}>
+                              {p.aprobado ? 'Aprobado' : 'Por mejorar'}
+                            </span>
+                          </td>
+                          <td style={{ padding: '10px 14px', textAlign: 'center' }}>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedPracticaId(p.id)}
+                              style={{
+                                padding: '4px 10px', borderRadius: 6, border: '1px solid #C7D2FE',
+                                background: '#EEF2FF', color: '#3730A3', fontSize: 11.5, fontWeight: 700, cursor: 'pointer'
+                              }}
+                            >
+                              Reintentar
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(330px, 1fr))', gap: '1.2rem' }}>
           {filteredPracticas.map(p => {
             const aprobado = p.aprobado;
             const tieneIntentos = p.total_intentos > 0;
@@ -363,6 +440,7 @@ export default function StudentPracticeView({ onNavigate }) {
               </div>
             );
           })}
+          </div>
         </div>
       )}
 
@@ -375,6 +453,8 @@ export default function StudentPracticeView({ onNavigate }) {
             loadData();
           }}
           onCompleted={(res) => {
+            window.dispatchEvent(new CustomEvent('edusmart:notifs-updated'));
+            loadData();
             showToast(`¡Simulador completado con nota de ${res.puntaje}/100!`);
           }}
         />

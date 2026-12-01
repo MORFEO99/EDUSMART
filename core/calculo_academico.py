@@ -309,7 +309,7 @@ def calcular_resumen_academico_estudiante(estudiante, trimestre='all', incluir_p
         if incluir_practicas_disponibles and mat:
             practicas_disponibles = PracticaTema.objects.filter(materia=mat, activo=True)
             for p in practicas_disponibles:
-                it = intentos_ia.filter(practica=p).first()
+                it = intentos_ia.filter(practica=p).order_by('-puntaje_obtenido', '-fecha_intento').first()
                 fecha_ia = it.fecha_intento if it else p.fecha_creacion
                 if not in_trim(fecha_ia):
                     continue

@@ -1367,6 +1367,7 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
             loadData();
           }}
           onCompleted={(res) => {
+            window.dispatchEvent(new CustomEvent('edusmart:notifs-updated'));
             showToastBanner(`¡Cuestionario IA completado con nota de ${res?.puntaje ?? 0}/100!`);
           }}
         />

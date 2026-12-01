@@ -1804,6 +1804,122 @@ def _build_student_list_excel(espacio, tareas, curso_fallback=None, materia_fall
     return sorted(estudiantes_data, key=lambda x: x['nombre'])
 
 
+def _infer_trimestre_fecha(dt):
+    if not dt:
+        return '3'
+    m = dt.month
+    if m <= 5:
+        return '1'
+    if m <= 8:
+        return '2'
+    return '3'
+
+
+def _attach_evaluaciones_ia_excel(materia_obj, estudiantes_list):
+    """Adjunta las evaluaciones IA publicadas y las notas obtenidas por cada estudiante en la planilla."""
+    from .models import PracticaTema, IntentoPracticaEstudiante
+
+    if not materia_obj:
+        for est_row in estudiantes_list:
+            est_row['evaluacion_ia_promedio'] = None
+            est_row['evaluaciones_ia_completadas'] = 0
+            est_row['evaluaciones_ia_total'] = 0
+            est_row['evaluaciones_ia'] = []
+        return []
+
+    practicas_qs = list(
+        PracticaTema.objects.filter(materia=materia_obj, activo=True)
+        .select_related('tema')
+        .order_by('fecha_creacion', 'id')
+    )
+    practicas_validas = [p for p in practicas_qs if isinstance(p.preguntas, list) and len(p.preguntas) > 0]
+
+    practicas_meta = [
+        {
+            'practica_id': p.id,
+            'titulo': p.titulo,
+            'tema_titulo': p.tema.titulo if p.tema_id else p.titulo,
+            'trimestre': _infer_trimestre_fecha(p.fecha_creacion),
+            'fecha_corta': p.fecha_creacion.strftime('%d/%m') if p.fecha_creacion else '',
+        }
+        for p in practicas_validas
+    ]
+
+    est_ids = [e['estudiante_id'] for e in estudiantes_list if e.get('estudiante_id')]
+    intentos_map = {}
+    if practicas_validas and est_ids:
+        intentos_qs = IntentoPracticaEstudiante.objects.filter(
+            practica__in=practicas_validas,
+            estudiante_id__in=est_ids,
+        ).order_by('-fecha_intento')
+        for it in intentos_qs:
+            key = (it.estudiante_id, it.practica_id)
+            nota_val = round(float(it.puntaje_obtenido), 1)
+            if key not in intentos_map:
+                intentos_map[key] = {
+                    'mejor_puntaje': nota_val,
+                    'ultimo_puntaje': nota_val,
+                    'total_intentos': 1,
+                    'aprobado': bool(it.aprobado),
+                    'aciertos': f"{it.respuestas_correctas}/{it.total_preguntas}",
+                    'retroalimentacion_ia': it.retroalimentacion_ia or '',
+                    'fecha': it.fecha_intento.strftime('%d/%m/%Y %H:%M') if it.fecha_intento else '',
+                }
+            else:
+                slot = intentos_map[key]
+                slot['total_intentos'] += 1
+                if nota_val > slot['mejor_puntaje']:
+                    slot['mejor_puntaje'] = nota_val
+                    slot['aciertos'] = f"{it.respuestas_correctas}/{it.total_preguntas}"
+                    if it.retroalimentacion_ia:
+                        slot['retroalimentacion_ia'] = it.retroalimentacion_ia
+                if it.aprobado:
+                    slot['aprobado'] = True
+
+    for est_row in estudiantes_list:
+        eid = est_row.get('estudiante_id')
+        evals_est = []
+        notas_ia = []
+        for pm in practicas_meta:
+            pid = pm['practica_id']
+            info = intentos_map.get((eid, pid))
+            if info:
+                notas_ia.append(info['mejor_puntaje'])
+                evals_est.append({
+                    'practica_id': pid,
+                    'titulo': pm['titulo'],
+                    'tema_titulo': pm['tema_titulo'],
+                    'trimestre': pm['trimestre'],
+                    'nota': info['mejor_puntaje'],
+                    'ultimo_puntaje': info['ultimo_puntaje'],
+                    'total_intentos': info['total_intentos'],
+                    'aprobado': info['aprobado'],
+                    'aciertos': info['aciertos'],
+                    'retroalimentacion_ia': info['retroalimentacion_ia'],
+                    'fecha': info['fecha'],
+                })
+            else:
+                evals_est.append({
+                    'practica_id': pid,
+                    'titulo': pm['titulo'],
+                    'tema_titulo': pm['tema_titulo'],
+                    'trimestre': pm['trimestre'],
+                    'nota': None,
+                    'ultimo_puntaje': None,
+                    'total_intentos': 0,
+                    'aprobado': False,
+                    'aciertos': '',
+                    'retroalimentacion_ia': '',
+                    'fecha': '',
+                })
+        est_row['evaluacion_ia_promedio'] = round(sum(notas_ia) / len(notas_ia), 1) if notas_ia else None
+        est_row['evaluaciones_ia_completadas'] = len(notas_ia)
+        est_row['evaluaciones_ia_total'] = len(practicas_meta)
+        est_row['evaluaciones_ia'] = evals_est
+
+    return practicas_meta
+
+
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def api_lista_excel_docente(request):
@@ -1843,12 +1959,14 @@ def api_lista_excel_docente(request):
                 for espacio in espacios:
                     tareas = list(Tarea.objects.filter(espacio=espacio, estado='PUBLICADA').order_by('fecha_publicacion', 'id'))
                     estudiantes_list = _build_student_list_excel(espacio, tareas, docente_usuario=request.user)
+                    evals_ia_meta = _attach_evaluaciones_ia_excel(espacio.materia, estudiantes_list)
                     materias_data.append({
                         'materia_id': espacio.id,
                         'espacio_id': espacio.id,
                         'materia_nombre': espacio.nombre,
                         'total_tareas': len(tareas),
                         'tareas': [_serialize_tarea_planilla(t) for t in tareas],
+                        'evaluaciones_ia': evals_ia_meta,
                         'total_estudiantes': len(estudiantes_list),
                         'estudiantes': estudiantes_list
                     })
@@ -1863,6 +1981,7 @@ def api_lista_excel_docente(request):
                     estudiantes_list = _build_student_list_excel(
                         espacio, tareas, curso_fallback=curso, materia_fallback=materia, docente_usuario=request.user
                     )
+                    evals_ia_meta = _attach_evaluaciones_ia_excel(materia, estudiantes_list)
                     materias_data.append({
                         'materia_id': materia.id,
                         'espacio_id': espacio.id if espacio else None,
@@ -1870,6 +1989,7 @@ def api_lista_excel_docente(request):
                         'horas_semanales': materia.horas_semanales,
                         'total_tareas': len(tareas),
                         'tareas': [_serialize_tarea_planilla(t) for t in tareas],
+                        'evaluaciones_ia': evals_ia_meta,
                         'total_estudiantes': len(estudiantes_list),
                         'estudiantes': estudiantes_list
                     })
