@@ -217,11 +217,49 @@ export function Topbar({
 }) {
   const isDocente = user?.rol === 'DOCENTE';
   const [searchTerm, setSearchTerm] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+
+  const quickShortcuts = isDocente
+    ? [
+        { id: 'dashboard', label: 'Inicio', desc: 'Resumen docente y actividad', keywords: 'inicio panel home' },
+        { id: 'colegios', label: 'Mis Colegios y Cursos', desc: 'Colegios, cursos y materias', keywords: 'colegios cursos aulas espacios' },
+        { id: 'lista-excel', label: 'Lista de Estudiantes', desc: 'Directorio de alumnos y tutores', keywords: 'alumnos estudiantes lista rude tutor' },
+        { id: 'tareas', label: 'Tareas', desc: 'Publicar y supervisar actividades', keywords: 'tareas actividades deberes' },
+        { id: 'evaluaciones-ia', label: 'Evaluaciones IA', desc: 'Generar cuestionarios desde documentos', keywords: 'ia evaluaciones cuestionarios pdf word simulador' },
+        { id: 'entregas', label: 'Entregas', desc: 'Revisar y calificar trabajos recibidos', keywords: 'entregas revisar calificar trabajos' },
+        { id: 'resultados', label: 'Resultados y Notas (Excel)', desc: 'Planilla Excel por trimestre y boletines', keywords: 'excel planilla notas resultados boletin trimestre' },
+        { id: 'seguimiento', label: 'Seguimiento Alumnos', desc: 'Monitoreo y analítica individual', keywords: 'seguimiento riesgo analitica' },
+        { id: 'reportes', label: 'Reportes', desc: 'Gráficos, estadísticas y cuadro PDF', keywords: 'reportes graficos estadisticas pdf' },
+        { id: 'mi-perfil', label: 'Mi perfil', desc: 'Datos de cuenta y contraseña', keywords: 'perfil cuenta clave' },
+      ]
+    : [
+        { id: 'dashboard', label: 'Inicio', desc: 'Notificaciones y materias activas', keywords: 'inicio panel home' },
+        { id: 'espacios', label: 'Mis Espacios', desc: 'Aulas virtuales, contenidos y temas', keywords: 'espacios aulas materias temas' },
+        { id: 'mis-tareas', label: 'Mis Tareas', desc: 'Pendientes y trabajos entregados', keywords: 'tareas deberes entregar' },
+        { id: 'evaluaciones-ia', label: 'Evaluaciones IA', desc: 'Cuestionarios y notas con IA', keywords: 'ia evaluaciones cuestionarios simuladores' },
+        { id: 'calificaciones', label: 'Boletín de Calificaciones', desc: 'Notas trimestrales y boletín PDF', keywords: 'boletin notas calificaciones promedio pdf' },
+        { id: 'mi-perfil', label: 'Mi perfil', desc: 'Datos personales y cuenta', keywords: 'perfil cuenta clave' },
+      ];
+
+  const qNorm = searchTerm.trim().toLowerCase();
+  const matchedShortcuts = qNorm
+    ? quickShortcuts.filter(item =>
+        item.label.toLowerCase().includes(qNorm) ||
+        item.desc.toLowerCase().includes(qNorm) ||
+        item.keywords.includes(qNorm)
+      )
+    : [];
 
   const handleSearchChange = (e) => {
     const val = e.target.value;
     setSearchTerm(val);
     onSearch?.(val);
+  };
+
+  const selectShortcut = (targetId) => {
+    setSearchTerm('');
+    setSearchFocused(false);
+    onNavigate?.(targetId);
   };
 
   return (
@@ -247,12 +285,23 @@ export function Topbar({
         <input
           type="text"
           className="form-control"
-          placeholder="Buscar espacios, tareas, notas..."
+          placeholder="Buscar secciones, tareas, notas..."
           value={searchTerm}
           onChange={handleSearchChange}
+          onFocus={() => setSearchFocused(true)}
+          onBlur={() => setTimeout(() => setSearchFocused(false), 120)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              setSearchTerm('');
+              setSearchFocused(false);
+            } else if (e.key === 'Enter' && matchedShortcuts.length > 0) {
+              e.preventDefault();
+              selectShortcut(matchedShortcuts[0].id);
+            }
+          }}
           style={{
             paddingLeft: 34,
-            paddingRight: 12,
+            paddingRight: searchTerm ? 28 : 12,
             height: 36,
             borderRadius: 20,
             fontSize: 12.5,
@@ -260,6 +309,49 @@ export function Topbar({
             background: '#F8FAFC'
           }}
         />
+        {searchTerm && (
+          <button
+            type="button"
+            onMouseDown={(e) => { e.preventDefault(); setSearchTerm(''); }}
+            aria-label="Limpiar búsqueda"
+            style={{
+              position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)',
+              background: 'none', border: 'none', cursor: 'pointer', color: '#94A3B8', padding: 2
+            }}
+          >
+            <X size={13} />
+          </button>
+        )}
+
+        {searchFocused && qNorm.length > 0 && (
+          <div style={{
+            position: 'absolute', top: 'calc(100% + 6px)', left: 0, right: 0, zIndex: 1200,
+            background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: 10,
+            boxShadow: '0 12px 28px rgba(15, 23, 42, 0.14)', overflow: 'hidden'
+          }}>
+            {matchedShortcuts.length === 0 ? (
+              <div style={{ padding: '12px 14px', fontSize: 12, color: '#64748B' }}>
+                Sin secciones que coincidan con &ldquo;{searchTerm}&rdquo;.
+              </div>
+            ) : (
+              matchedShortcuts.slice(0, 6).map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onMouseDown={(e) => { e.preventDefault(); selectShortcut(item.id); }}
+                  style={{
+                    width: '100%', textAlign: 'left', border: 'none', background: '#FFFFFF',
+                    padding: '9px 14px', cursor: 'pointer', borderBottom: '1px solid #F1F5F9',
+                    display: 'flex', flexDirection: 'column', gap: 2
+                  }}
+                >
+                  <span style={{ fontSize: 12.5, fontWeight: 700, color: '#0F172A' }}>{item.label}</span>
+                  <span style={{ fontSize: 11, color: '#64748B' }}>{item.desc}</span>
+                </button>
+              ))
+            )}
+          </div>
+        )}
       </div>
 
       <div className="topbar-right">
@@ -413,7 +505,7 @@ export function TaskPipeline({ pipelineData, status = 'ASIGNADA', grade = null, 
 // ============================================================
 // 5. NOTIFICATION DROPDOWN PANEL
 // ============================================================
-export function NotificationPanel({ notifications = [], onMarkRead, onClose }) {
+export function NotificationPanel({ notifications = [], onMarkRead, onClose, onSelectNotification }) {
   return (
     <div className="dropdown-notifications">
       <div className="dropdown-header">
@@ -438,7 +530,12 @@ export function NotificationPanel({ notifications = [], onMarkRead, onClose }) {
           </div>
         ) : (
           notifications.map((n) => (
-            <div key={n.id} className={`dropdown-item ${!n.leida ? 'unread' : ''}`}>
+            <div
+              key={n.id}
+              className={`dropdown-item ${!n.leida ? 'unread' : ''}`}
+              onClick={() => onSelectNotification?.(n)}
+              style={{ cursor: onSelectNotification ? 'pointer' : 'default' }}
+            >
               <div style={{ fontWeight: 600, color: '#0F172A' }}>{n.mensaje}</div>
               <div style={{ fontSize: 11, color: '#94A3B8', display: 'flex', alignItems: 'center', gap: 4 }}>
                 <Clock size={11} />

@@ -1749,17 +1749,6 @@ export default function ListaExcelDocente({ onNavigate, refreshKey = 0, lastCrea
               >
                 <Download size={14} /> Exportar Lista CSV
               </button>
-
-              {onNavigate && (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => onNavigate('resultados')}
-                  style={{ background: '#1E3A8A', padding: '7px 12px', borderRadius: 7, fontSize: 12, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}
-                >
-                  <ArrowRight size={14} /> Ir a Resultados y Notas
-                </button>
-              )}
             </div>
           </div>
 

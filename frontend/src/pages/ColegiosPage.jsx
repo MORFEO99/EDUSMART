@@ -4,7 +4,7 @@ import {
   ArrowLeft, ChevronRight, X, Layers, Calendar, User,
   GraduationCap, FolderOpen, AlertCircle, FileSpreadsheet
 } from 'lucide-react';
-import { Loading, EmptyState, Modal } from '../components';
+import { Loading, EmptyState, Modal, Alert } from '../components';
 import apiFetch, { commonAPI, espaciosAPI } from '../api';
 import PanelInvitacion from '../components/PanelInvitacion';
 import EspacioDetallePage from './EspacioDetallePage';
@@ -32,9 +32,11 @@ function CursosPanel({ colegio, onClose, onNavigate, onOpenExcel }) {
 
   const [showAddCurso, setShowAddCurso] = useState(false);
   const [formCurso, setFormCurso] = useState({ grado: '1ro de Secundaria', paralelo: '', nivel: 'Secundaria', anio_lectivo: new Date().getFullYear().toString() });
-  
+  const [cursoModalError, setCursoModalError] = useState('');
+
   const [showAddMateria, setShowAddMateria] = useState(null); // courseId
   const [formMateria, setFormMateria] = useState({ nombre: '', codigo: '', horas_semanales: 4 });
+  const [materiaModalError, setMateriaModalError] = useState('');
 
   const [espacioParaInvitacion, setEspacioParaInvitacion] = useState(null);
 
@@ -53,7 +55,11 @@ function CursosPanel({ colegio, onClose, onNavigate, onOpenExcel }) {
 
   const handleCrearCurso = async (e) => {
     e.preventDefault();
-    if (!formCurso.grado || !formCurso.paralelo) return alert('Completa los campos');
+    if (!formCurso.grado || !formCurso.paralelo) {
+      setCursoModalError('Completa el grado y paralelo del curso.');
+      return;
+    }
+    setCursoModalError('');
     try {
       const dataToSend = {
         ...formCurso,
@@ -64,25 +70,29 @@ function CursosPanel({ colegio, onClose, onNavigate, onOpenExcel }) {
       setFormCurso({ grado: '1ro de Secundaria', paralelo: '', nivel: 'Secundaria', anio_lectivo: new Date().getFullYear().toString() });
       loadCursos();
     } catch (err) {
-      alert(err.message);
+      setCursoModalError(err.message || 'No se pudo crear el curso.');
     }
   };
 
   const handleCrearMateria = async (e) => {
     e.preventDefault();
-    if (!formMateria.nombre) return alert('Nombre obligatorio');
+    if (!formMateria.nombre.trim()) {
+      setMateriaModalError('El nombre de la materia es obligatorio.');
+      return;
+    }
+    setMateriaModalError('');
     try {
       const res = await commonAPI.crearMateria(showAddMateria, formMateria);
       setShowAddMateria(null);
       setFormMateria({ nombre: '', codigo: '', horas_semanales: 4 });
       loadCursos();
-      
+
       // Auto-open invitation panel for the new subject
       if (res && res.espacio_id) {
         setEspacioParaInvitacion(res.espacio_id);
       }
     } catch (err) {
-      alert(err.message);
+      setMateriaModalError(err.message || 'No se pudo crear la materia.');
     }
   };
 
@@ -292,11 +302,11 @@ function CursosPanel({ colegio, onClose, onNavigate, onOpenExcel }) {
                       onClick={() => {
                         onClose();
                         if (onOpenExcel) onOpenExcel();
-                        else onNavigate('espacios', { tab: 'excel' });
+                        else onNavigate('resultados');
                       }}
-                      title="Ver lista de calificaciones y estados en formato Excel"
+                      title="Abrir planilla de notas tipo Excel en Resultados y Notas"
                     >
-                      <FileSpreadsheet size={12} /> Lista de Estudiantes (Excel)
+                      <FileSpreadsheet size={12} /> Planilla de Notas (Excel)
                     </button>
                     <button
                       className="btn btn-secondary btn-sm"
@@ -316,8 +326,9 @@ function CursosPanel({ colegio, onClose, onNavigate, onOpenExcel }) {
         </div>
       </div>
 
-      <Modal open={showAddCurso} onClose={() => setShowAddCurso(false)} title="Añadir nuevo curso">
+      <Modal open={showAddCurso} onClose={() => { setShowAddCurso(false); setCursoModalError(''); }} title="Añadir nuevo curso">
         <form onSubmit={handleCrearCurso}>
+          {cursoModalError && <Alert type="error" onClose={() => setCursoModalError('')}>{cursoModalError}</Alert>}
           <div className="form-group">
             <label className="form-label">Nivel Educativo (Bolivia)</label>
             <select
@@ -379,8 +390,9 @@ function CursosPanel({ colegio, onClose, onNavigate, onOpenExcel }) {
         </form>
       </Modal>
 
-      <Modal open={!!showAddMateria} onClose={() => setShowAddMateria(null)} title="Añadir nueva materia">
+      <Modal open={!!showAddMateria} onClose={() => { setShowAddMateria(null); setMateriaModalError(''); }} title="Añadir nueva materia">
         <form onSubmit={handleCrearMateria}>
+          {materiaModalError && <Alert type="error" onClose={() => setMateriaModalError('')}>{materiaModalError}</Alert>}
           <div className="form-group">
             <label className="form-label">Nombre de la materia</label>
             <input className="form-control" placeholder="Ej: Matemáticas" value={formMateria.nombre} onChange={e => setFormMateria({...formMateria, nombre: e.target.value})} required />

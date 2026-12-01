@@ -875,9 +875,6 @@ export function TeacherTasksView({ onNavigate, onOpenCreate, refreshKey = 0 }) {
               <button className="btn btn-secondary btn-sm" onClick={loadTasks} style={{ height: 34, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <RefreshCw size={13} /> Actualizar
               </button>
-              <button className="btn btn-primary btn-sm" onClick={onOpenCreate} style={{ height: 34, background: '#1E3A8A', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <Plus size={15} /> Nueva Tarea
-              </button>
             </div>
           </div>
 
@@ -1194,7 +1191,7 @@ export function TeacherEvaluacionesIAView({ onNavigate }) {
       const origen = res.documento_chars > 0 ? `analizando el documento (${res.documento_chars} caracteres)` : 'desde la descripción del tema';
       showAiBanner(`✨ Cuestionario IA generado para "${tema.titulo}" (${res.total_preguntas} preguntas, ${origen}). Notificados: ${res.notificados ?? 0} estudiantes.`);
     } catch (err) {
-      alert('Error generando simulador con IA: ' + (err.message || 'Error del servidor'));
+      showAiBanner('Error generando simulador con IA: ' + (err.message || 'Error del servidor'), 'error', 8000);
     } finally {
       setGeneratingAi(null);
     }
@@ -1237,7 +1234,7 @@ export function TeacherEvaluacionesIAView({ onNavigate }) {
       setUploadDocTema(null);
       setUploadDocFile(null);
     } catch (err) {
-      alert('Error procesando el documento: ' + (err.message || 'Error del servidor'));
+      showAiBanner('Error procesando el documento: ' + (err.message || 'Error del servidor'), 'error', 8000);
     } finally {
       setUploadingDoc(false);
     }
@@ -1430,13 +1427,17 @@ export function TeacherEvaluacionesIAView({ onNavigate }) {
           {/* AI Feedback Alert */}
           {aiSuccessMsg && (
             <div style={{
-              background: aiFeedbackType === 'warning' ? '#FFFBEB' : '#F0FDF4',
-              borderBottom: `1.5px solid ${aiFeedbackType === 'warning' ? '#FDE68A' : '#BBF7D0'}`,
-              color: aiFeedbackType === 'warning' ? '#92400E' : '#166534',
+              background: aiFeedbackType === 'error' ? '#FEF2F2' : aiFeedbackType === 'warning' ? '#FFFBEB' : '#F0FDF4',
+              borderBottom: `1.5px solid ${aiFeedbackType === 'error' ? '#FECACA' : aiFeedbackType === 'warning' ? '#FDE68A' : '#BBF7D0'}`,
+              color: aiFeedbackType === 'error' ? '#991B1B' : aiFeedbackType === 'warning' ? '#92400E' : '#166534',
               padding: '10px 16px', fontSize: 13, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8
             }}>
               <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                {aiFeedbackType === 'warning' ? <AlertTriangle size={16} color="#D97706" /> : <Sparkles size={16} color="#16A34A" />}
+                {aiFeedbackType === 'error'
+                  ? <AlertTriangle size={16} color="#DC2626" />
+                  : aiFeedbackType === 'warning'
+                    ? <AlertTriangle size={16} color="#D97706" />
+                    : <Sparkles size={16} color="#16A34A" />}
                 {aiSuccessMsg}
               </span>
               <button onClick={() => setAiSuccessMsg(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit' }}>
@@ -2256,10 +2257,10 @@ export function TeacherSubmissionsView({ initialTaskId }) {
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h2 style={{ fontSize: '20px', fontWeight: 800, color: '#0F172A', margin: '0 0 4px 0', display: 'flex', alignItems: 'center', gap: 8 }}>
-            <InboxIcon size={22} style={{ color: '#2563EB' }} /> Gestion y Revision de Entregas
+            <InboxIcon size={22} style={{ color: '#2563EB' }} /> Gestión y Revisión de Entregas
           </h2>
           <p style={{ fontSize: '13px', color: '#64748B', margin: 0 }}>
-            Centro de revision, calificacion, retroalimentacion y seguimiento de visualizacion academica por colegio, curso y materia.
+            Centro de revisión, calificación, retroalimentación y seguimiento de visualización académica por colegio, curso y materia.
           </p>
         </div>
 
@@ -2496,7 +2497,7 @@ export function TeacherSubmissionsView({ initialTaskId }) {
                     )}
 
                     <span className={`badge ${isGraded ? 'badge-calificada' : ent.estado === 'DEVUELTA' ? 'badge-atrasada' : 'badge-en_revision'}`} style={{ fontSize: 12, padding: '4px 10px' }}>
-                      {ent.estado === 'EN_REVISION' && isGraded ? 'En revisión (Reabierta)' : isGraded ? 'Calificada' : ent.estado === 'DEVUELTA' ? 'Devuelta para corrección' : 'Pendiente revision'}
+                      {ent.estado === 'EN_REVISION' && isGraded ? 'En revisión (Reabierta)' : isGraded ? 'Calificada' : ent.estado === 'DEVUELTA' ? 'Devuelta para corrección' : 'Pendiente de revisión'}
                     </span>
 
                     {isGraded && (
@@ -2518,7 +2519,7 @@ export function TeacherSubmissionsView({ initialTaskId }) {
                     </div>
                     {ent.fecha_limite && (
                       <span style={{ fontSize: 11.5, color: '#64748B' }}>
-                        Fecha limite: <strong>{ent.fecha_limite}</strong>
+                        Fecha límite: <strong>{ent.fecha_limite}</strong>
                       </span>
                     )}
                   </div>
@@ -2553,7 +2554,7 @@ export function TeacherSubmissionsView({ initialTaskId }) {
                         marginTop: 8, padding: '6px 10px', background: '#ECFDF5',
                         border: '1px solid #A7F3D0', borderRadius: 6, fontSize: '12px', color: '#065F46'
                       }}>
-                        <strong>Retroalimentacion:</strong> "{rText}"
+                        <strong>Retroalimentación:</strong> "{rText}"
                       </div>
                     );
                   })()}
@@ -2561,15 +2562,15 @@ export function TeacherSubmissionsView({ initialTaskId }) {
 
                 {/* BARRA DE ACCIONES Y BOTONES */}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, paddingTop: 4 }}>
-                  {/* Botones secundarios (Quien vio la tarea + Ver archivo) */}
+                  {/* Botones secundarios (Quién vio la tarea + Ver archivo) */}
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <button
                       className="btn btn-outline btn-sm"
                       style={{ fontSize: 12, padding: '5px 11px', display: 'inline-flex', alignItems: 'center', gap: 6, borderColor: '#3B82F6', color: '#1D4ED8', background: '#EFF6FF' }}
                       onClick={() => setViewsModalTask({ id: ent.tarea_id, titulo: ent.tarea_titulo })}
-                      title="Ver que estudiantes del curso abrieron y leyeron esta tarea"
+                      title="Ver qué estudiantes del curso abrieron y leyeron esta tarea"
                     >
-                      <Eye size={13} /> Quien vio la tarea
+                      <Eye size={13} /> Quién vio la tarea
                     </button>
 
                     {ent.archivo_url && (
@@ -2617,7 +2618,7 @@ export function TeacherSubmissionsView({ initialTaskId }) {
                       onClick={() => setDevolverEntrega(ent)}
                       title="Devolver la tarea para que el estudiante la corrija"
                     >
-                      <RotateCcw size={13} /> Devolver para correccion
+                      <RotateCcw size={13} /> Devolver para corrección
                     </button>
 
                     <button
@@ -3081,7 +3082,8 @@ function useDocenteEstructura({ allowAllMaterias = false } = {}) {
     riesgo_academico: Boolean(est.en_riesgo),
     nivel_riesgo: est.nivel_riesgo,
     factores_riesgo: est.factores_riesgo || [],
-    calificaciones: est.calificaciones || []
+    calificaciones: est.calificaciones || [],
+    evaluacion_ia_promedio: est.evaluacion_ia_promedio ?? null,
   }), []);
 
   const students = useMemo(() => {
@@ -3496,7 +3498,7 @@ export function TeacherGradebookView({ onNavigate, embedded = false, onOpenPlani
               </button>
             )}
 
-            {(onOpenPlanilla || onNavigate) && (
+            {!embedded && (onOpenPlanilla || onNavigate) && (
               <button
                 className="btn btn-primary btn-sm"
                 onClick={() => (onOpenPlanilla ? onOpenPlanilla() : onNavigate('resultados'))}
@@ -3965,16 +3967,16 @@ export function TeacherGradebookView({ onNavigate, embedded = false, onOpenPlani
 // MODAL: SEND ACADEMIC REPORT TO STUDENT
 // ============================================================
 function SendReportModal({ student, onClose }) {
-  const [asunto, setAsunto] = useState(`Reporte de Desempeno Academico - ${student.nombre_completo}`);
+  const [asunto, setAsunto] = useState(`Reporte de Desempeño Académico - ${student.nombre_completo}`);
   const [mensaje, setMensaje] = useState(
     `Estimado/a ${student.nombre_completo},\n\n` +
-    `Le informamos su situacion académica actual:\n\n` +
-    `"¢ Tareas entregadas: ${student.tareas_entregadas} de ${student.tareas_asignadas}\n` +
-    `"¢ Tareas pendientes: ${student.tareas_pendientes}\n` +
-    `"¢ Porcentaje de cumplimiento: ${student.porcentaje_cumplimiento}%\n` +
-    `"¢ Promedio actual: ${student.promedio > 0 ? student.promedio + '/100' : 'Sin calificaciones Aún'}\n` +
-    `"¢ Estado academico: ${student.estado_academico}\n\n` +
-    `${student.riesgo_academico ? ' ATENCIN: El estudiante presenta indicadores de riesgo academico. Se recomienda atencion adicional.\n\n' : ''}` +
+    `Le informamos su situación académica actual:\n\n` +
+    `• Tareas entregadas: ${student.tareas_entregadas} de ${student.tareas_asignadas}\n` +
+    `• Tareas pendientes: ${student.tareas_pendientes}\n` +
+    `• Porcentaje de cumplimiento: ${student.porcentaje_cumplimiento}%\n` +
+    `• Promedio actual: ${student.promedio > 0 ? student.promedio + '/100' : 'Sin calificaciones aún'}\n` +
+    `• Estado académico: ${student.estado_academico}\n\n` +
+    `${student.riesgo_academico ? '⚠️ ATENCIÓN: El estudiante presenta indicadores de riesgo académico. Se recomienda atención adicional.\n\n' : ''}` +
     `Saludos,\nEquipo Docente EduSmart`
   );
   const [incluirCalif, setIncluirCalif] = useState(true);
@@ -5026,9 +5028,17 @@ export function TeacherReportsView() {
     const promGen = conNota.length > 0
       ? Math.round((conNota.reduce((acc, s) => acc + s.promedio, 0) / conNota.length) * 10) / 10
       : 0;
+    const aprobadosCount = conNota.filter(s => s.promedio >= 51).length;
+    const tasaAprobacion = conNota.length > 0 ? Math.round((aprobadosCount / conNota.length) * 100) : 0;
+
+    const conIa = students.filter(s => s.evaluacion_ia_promedio != null);
+    const promIa = conIa.length > 0
+      ? Math.round((conIa.reduce((acc, s) => acc + Number(s.evaluacion_ia_promedio || 0), 0) / conIa.length) * 10) / 10
+      : null;
+
     const totalEntregas = students.reduce((acc, s) => acc + (s.tareas_entregadas || 0), 0);
     const totalAsignadas = students.reduce((acc, s) => acc + (s.tareas_asignadas || 0), 0);
-    const totalPendientes = students.reduce((acc, s) => acc + (s.tareas_pendientes || 0), 0);
+    const cumplimientoPct = totalAsignadas > 0 ? Math.round((totalEntregas / totalAsignadas) * 100) : 0;
     const enRiesgo = students.filter(s => s.riesgo_academico).length;
 
     const dp = conNota.filter(s => s.promedio >= 85).length;
@@ -5037,22 +5047,50 @@ export function TeacherReportsView() {
     const ed = conNota.filter(s => s.promedio < 51).length;
     const sinNotas = totalEst - conNota.length;
 
+    const distribucion = [
+      { label: 'Excelente (85-100)', rango: 'Desarrollo Pleno / Excelente (85 - 100 pts)', cantidad: dp, color: '#10B981' },
+      { label: 'Óptimo (69-84)', rango: 'Desarrollo Óptimo / Bueno (69 - 84 pts)', cantidad: dOpt, color: '#2563EB' },
+      { label: 'Aceptable (51-68)', rango: 'Desarrollo Aceptable / Regular (51 - 68 pts)', cantidad: da, color: '#F59E0B' },
+      { label: 'En Riesgo (0-50)', rango: 'En Desarrollo / Riesgo (0 - 50 pts)', cantidad: ed, color: '#EF4444' },
+      { label: 'Sin notas', rango: 'Sin calificaciones registradas', cantidad: sinNotas, color: '#94A3B8' },
+    ];
+
+    const materiaComparativa = (materiaActual ? [materiaActual] : materiasDisponibles).map(m => {
+      const ests = m.estudiantes || [];
+      const notas = ests.map(e => e.promedio).filter(p => p != null && p > 0);
+      const notasIa = ests.map(e => e.evaluacion_ia_promedio).filter(p => p != null);
+      const promM = notas.length ? Math.round((notas.reduce((a, b) => a + b, 0) / notas.length) * 10) / 10 : 0;
+      const promIaM = notasIa.length ? Math.round((notasIa.reduce((a, b) => a + b, 0) / notasIa.length) * 10) / 10 : 0;
+      return {
+        materia_id: m.materia_id,
+        materia_nombre: m.materia_nombre,
+        estudiantes: ests.length,
+        promM,
+        promIaM,
+        tieneIa: notasIa.length > 0,
+        entregas: ests.reduce((a, e) => a + (e.tareas_entregadas || 0), 0),
+        pendientes: ests.reduce((a, e) => a + (e.tareas_pendientes || 0), 0),
+        riesgo: ests.filter(e => e.en_riesgo).length,
+      };
+    });
+
     return {
       totalEst,
       promGen,
+      tasaAprobacion,
+      promIa,
       totalEntregas,
       totalAsignadas,
-      totalPendientes,
+      cumplimientoPct,
       enRiesgo,
-      distribucion: [
-        { rango: 'Desarrollo Pleno / Excelente (85 - 100 pts)', cantidad: dp, color: '#10B981' },
-        { rango: 'Desarrollo Óptimo / Bueno (69 - 84 pts)', cantidad: dOpt, color: '#2563EB' },
-        { rango: 'Desarrollo Aceptable / Regular (51 - 68 pts)', cantidad: da, color: '#F59E0B' },
-        { rango: 'En Desarrollo / Riesgo (0 - 50 pts)', cantidad: ed, color: '#EF4444' },
-        { rango: 'Sin calificaciones registradas', cantidad: sinNotas, color: '#94A3B8' },
-      ]
+      distribucion,
+      materiaComparativa,
     };
-  }, [students]);
+  }, [students, materiasDisponibles, materiaActual]);
+
+  const radius = 56;
+  const circumference = 2 * Math.PI * radius;
+  const totalRing = Math.max(stats.totalEst, 1);
 
   return (
     <div className="page-container">
@@ -5062,7 +5100,7 @@ export function TeacherReportsView() {
             Reportes y Estadísticas Académicas
           </h2>
           <p style={{ color: '#64748B', fontSize: '12.5px', margin: 0 }}>
-            Indicadores reales, distribución de notas y cumplimiento por colegio, curso y materia.
+            Indicadores reales, comparativa visual por materia, Evaluaciones IA y distribución por colegio y curso.
           </p>
         </div>
 
@@ -5103,23 +5141,153 @@ export function TeacherReportsView() {
               </div>
             </div>
             <div className="stat-card">
-              <div className="stat-card-icon green"><InboxIcon size={20} /></div>
+              <div className="stat-card-icon green"><CheckCircle size={20} /></div>
               <div className="stat-card-info">
-                <div className="stat-card-value">{stats.totalEntregas} / {stats.totalAsignadas}</div>
-                <div className="stat-card-label">Entregas Registradas</div>
+                <div className="stat-card-value">{stats.tasaAprobacion}%</div>
+                <div className="stat-card-label">Tasa de Aprobación (≥51)</div>
               </div>
             </div>
             <div className="stat-card">
-              <div className="stat-card-icon yellow"><AlertTriangle size={20} /></div>
+              <div className="stat-card-icon yellow"><InboxIcon size={20} /></div>
               <div className="stat-card-info">
-                <div className="stat-card-value">{stats.enRiesgo}</div>
-                <div className="stat-card-label">Registros en Riesgo</div>
+                <div className="stat-card-value">{stats.cumplimientoPct}% <span style={{ fontSize: 12, fontWeight: 600, color: '#64748B' }}>({stats.totalEntregas}/{stats.totalAsignadas})</span></div>
+                <div className="stat-card-label">Cumplimiento de Entregas</div>
+              </div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-card-icon" style={{ background: '#EEF2FF', color: '#4F46E5' }}><Sparkles size={20} /></div>
+              <div className="stat-card-info">
+                <div className="stat-card-value" style={{ color: '#3730A3' }}>{stats.promIa != null ? `${stats.promIa} / 100` : '—'}</div>
+                <div className="stat-card-label">Promedio Evaluación IA</div>
               </div>
             </div>
           </div>
 
-          {/* Tabla resumen por materia cuando se seleccionan todas las materias del curso */}
-          {!materiaActual && materiasDisponibles.length > 0 && (
+          {/* Gráficos SVG Ejecutivos */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 18, marginBottom: 20 }}>
+            {/* Donut SVG: Distribución de Rendimiento */}
+            <div className="card">
+              <div className="card-header">
+                <span className="card-title"><TrendingUp size={16} /> Distribución de Rendimiento</span>
+              </div>
+              <div className="card-body" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-around', flexWrap: 'wrap', gap: 16 }}>
+                <div style={{ position: 'relative', width: 152, height: 152, flexShrink: 0 }}>
+                  <svg width="152" height="152" viewBox="0 0 152 152" role="img" aria-label="Gráfico de distribución de rendimiento">
+                    <circle cx="76" cy="76" r={radius} fill="none" stroke="#F1F5F9" strokeWidth="18" />
+                    {(() => {
+                      let offset = 0;
+                      return stats.distribucion.map((seg, idx) => {
+                        const segLen = (seg.cantidad / totalRing) * circumference;
+                        if (segLen <= 0) return null;
+                        const el = (
+                          <circle
+                            key={idx}
+                            cx="76"
+                            cy="76"
+                            r={radius}
+                            fill="none"
+                            stroke={seg.color}
+                            strokeWidth="18"
+                            strokeDasharray={`${segLen} ${circumference - segLen}`}
+                            strokeDashoffset={-offset}
+                            transform="rotate(-90 76 76)"
+                          />
+                        );
+                        offset += segLen;
+                        return el;
+                      });
+                    })()}
+                  </svg>
+                  <div style={{
+                    position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
+                    alignItems: 'center', justifyContent: 'center', pointerEvents: 'none'
+                  }}>
+                    <span style={{ fontSize: 22, fontWeight: 900, color: '#0F172A', lineHeight: 1 }}>{stats.tasaAprobacion}%</span>
+                    <span style={{ fontSize: 10.5, fontWeight: 700, color: '#64748B', marginTop: 2 }}>Aprobación</span>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 165 }}>
+                  {stats.distribucion.map((d, i) => (
+                    <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, fontSize: 12 }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, color: '#334155', fontWeight: 600 }}>
+                        <span style={{ width: 10, height: 10, borderRadius: 3, background: d.color, flexShrink: 0 }} />
+                        {d.label}
+                      </span>
+                      <span style={{ fontWeight: 800, color: '#0F172A' }}>{d.cantidad}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Barras SVG: Promedio Regular vs Evaluación IA por Materia */}
+            <div className="card">
+              <div className="card-header" style={{ justifyContent: 'space-between' }}>
+                <span className="card-title"><BarChart2 size={16} /> Promedio por Materia vs Evaluación IA</span>
+                <div style={{ display: 'flex', gap: 10, fontSize: 11, fontWeight: 700 }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#1E3A8A' }}>
+                    <span style={{ width: 8, height: 8, borderRadius: 2, background: '#1E3A8A' }} /> Notas
+                  </span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#4F46E5' }}>
+                    <span style={{ width: 8, height: 8, borderRadius: 2, background: '#6366F1' }} /> Eval. IA
+                  </span>
+                </div>
+              </div>
+              <div className="card-body">
+                {stats.materiaComparativa.length === 0 ? (
+                  <div style={{ padding: 24, textAlign: 'center', color: '#94A3B8', fontSize: 12.5 }}>
+                    Sin materias para graficar en este curso.
+                  </div>
+                ) : (
+                  <svg viewBox="0 0 420 175" style={{ width: '100%', height: 175 }} role="img" aria-label="Comparativa de promedios por materia">
+                    {[0, 25, 51, 75, 100].map((val) => {
+                      const y = 138 - (val / 100) * 116;
+                      return (
+                        <g key={val}>
+                          <line
+                            x1="32" y1={y} x2="408" y2={y}
+                            stroke={val === 51 ? '#EF4444' : '#E2E8F0'}
+                            strokeDasharray={val === 51 ? '4 3' : undefined}
+                            strokeWidth="1"
+                          />
+                          <text x="26" y={y + 3} textAnchor="end" fontSize="9.5" fill={val === 51 ? '#DC2626' : '#94A3B8'} fontWeight="700">
+                            {val}
+                          </text>
+                        </g>
+                      );
+                    })}
+                    {stats.materiaComparativa.slice(0, 6).map((m, idx, arr) => {
+                      const slotW = 368 / arr.length;
+                      const cx = 36 + idx * slotW + slotW / 2;
+                      const hReg = (m.promM / 100) * 116;
+                      const hIa = (m.promIaM / 100) * 116;
+                      const barW = Math.min(22, slotW * 0.28);
+                      const shortName = m.materia_nombre.length > 11 ? `${m.materia_nombre.slice(0, 10)}…` : m.materia_nombre;
+                      return (
+                        <g key={m.materia_id}>
+                          <rect x={cx - barW - 2} y={138 - hReg} width={barW} height={Math.max(2, hReg)} rx="3" fill="#1E3A8A" />
+                          <text x={cx - barW / 2 - 2} y={134 - hReg} textAnchor="middle" fontSize="9" fontWeight="800" fill="#1E3A8A">
+                            {m.promM || '—'}
+                          </text>
+                          <rect x={cx + 2} y={138 - hIa} width={barW} height={Math.max(2, hIa)} rx="3" fill="#6366F1" />
+                          <text x={cx + barW / 2 + 2} y={134 - hIa} textAnchor="middle" fontSize="9" fontWeight="800" fill="#4338CA">
+                            {m.tieneIa ? m.promIaM : '—'}
+                          </text>
+                          <text x={cx} y="156" textAnchor="middle" fontSize="10" fontWeight="700" fill="#334155">
+                            {shortName}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </svg>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Tabla resumen por materia */}
+          {stats.materiaComparativa.length > 0 && (
             <div className="card" style={{ marginBottom: 20 }}>
               <div className="card-header">
                 <span className="card-title"><BookOpen size={16} /> Comparativa por Materias — {cursoActual?.curso_nombre}</span>
@@ -5131,30 +5299,24 @@ export function TeacherReportsView() {
                       <th>Materia</th>
                       <th>Estudiantes</th>
                       <th>Promedio</th>
+                      <th>Evaluación IA</th>
                       <th>Entregas</th>
                       <th>Pendientes</th>
                       <th>En Riesgo</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {materiasDisponibles.map(m => {
-                      const ests = m.estudiantes || [];
-                      const notas = ests.map(e => e.promedio).filter(p => p != null && p > 0);
-                      const promM = notas.length ? Math.round((notas.reduce((a, b) => a + b, 0) / notas.length) * 10) / 10 : null;
-                      const entM = ests.reduce((a, e) => a + (e.tareas_entregadas || 0), 0);
-                      const pendM = ests.reduce((a, e) => a + (e.tareas_pendientes || 0), 0);
-                      const riskM = ests.filter(e => e.en_riesgo).length;
-                      return (
-                        <tr key={m.materia_id}>
-                          <td style={{ fontWeight: 700, color: '#0F172A' }}>{m.materia_nombre}</td>
-                          <td>{ests.length}</td>
-                          <td style={{ fontWeight: 700, color: getNoteColor(promM || 0) }}>{promM ? `${promM}/100` : '—'}</td>
-                          <td style={{ color: '#059669', fontWeight: 600 }}>{entM}</td>
-                          <td style={{ color: pendM > 0 ? '#D97706' : '#64748B', fontWeight: 600 }}>{pendM}</td>
-                          <td style={{ color: riskM > 0 ? '#DC2626' : '#059669', fontWeight: 700 }}>{riskM}</td>
-                        </tr>
-                      );
-                    })}
+                    {stats.materiaComparativa.map(m => (
+                      <tr key={m.materia_id}>
+                        <td style={{ fontWeight: 700, color: '#0F172A' }}>{m.materia_nombre}</td>
+                        <td>{m.estudiantes}</td>
+                        <td style={{ fontWeight: 700, color: getNoteColor(m.promM || 0) }}>{m.promM ? `${m.promM}/100` : '—'}</td>
+                        <td style={{ fontWeight: 700, color: '#4338CA' }}>{m.tieneIa ? `${m.promIaM}/100` : '—'}</td>
+                        <td style={{ color: '#059669', fontWeight: 600 }}>{m.entregas}</td>
+                        <td style={{ color: m.pendientes > 0 ? '#D97706' : '#64748B', fontWeight: 600 }}>{m.pendientes}</td>
+                        <td style={{ color: m.riesgo > 0 ? '#DC2626' : '#059669', fontWeight: 700 }}>{m.riesgo}</td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
@@ -5164,7 +5326,7 @@ export function TeacherReportsView() {
           <div className="card">
             <div className="card-header">
               <span className="card-title">
-                <BarChart2 size={16} /> Distribución de Calificaciones — {colegioActual?.colegio_nombre} ({cursoActual?.curso_nombre})
+                <BarChart2 size={16} /> Desglose por Rango de Calificación — {colegioActual?.colegio_nombre} ({cursoActual?.curso_nombre})
               </span>
             </div>
             <div className="card-body">

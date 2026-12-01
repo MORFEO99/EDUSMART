@@ -4,7 +4,7 @@ import {
   Users, FolderOpen, ChevronRight, ArrowRight, AlertCircle,
   Layers, Calendar, X, Target
 } from 'lucide-react';
-import { Loading, EmptyState, Modal } from '../components';
+import { Loading, EmptyState, Modal, Alert } from '../components';
 import { commonAPI } from '../api';
 import PanelInvitacion from '../components/PanelInvitacion';
 
@@ -19,6 +19,7 @@ function FormCrearCurso({ colegioId, onClose, onSaved }) {
     anio_lectivo: new Date().getFullYear().toString()
   });
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   const GRADOS_SECUNDARIA = [
     '1ro de Secundaria',
@@ -45,8 +46,12 @@ function FormCrearCurso({ colegioId, onClose, onSaved }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.grado || !form.paralelo) return alert('Completa los campos');
+    if (!form.grado || !form.paralelo) {
+      setError('Completa el grado y paralelo del curso.');
+      return;
+    }
     setLoading(true);
+    setError('');
     try {
       await commonAPI.crearCurso(colegioId, {
         ...form,
@@ -55,7 +60,7 @@ function FormCrearCurso({ colegioId, onClose, onSaved }) {
       onSaved();
       onClose();
     } catch (err) {
-      alert(err.message);
+      setError(err.message || 'No se pudo crear el curso.');
     } finally {
       setLoading(false);
     }
@@ -65,6 +70,7 @@ function FormCrearCurso({ colegioId, onClose, onSaved }) {
 
   return (
     <form onSubmit={handleSubmit}>
+      {error && <Alert type="error" onClose={() => setError('')}>{error}</Alert>}
       <div className="form-group">
         <label className="form-label">Nivel Educativo (Bolivia) *</label>
         <select
@@ -127,17 +133,22 @@ function FormCrearCurso({ colegioId, onClose, onSaved }) {
 function FormCrearMateria({ cursoId, onClose, onSaved }) {
   const [form, setForm] = useState({ nombre: '', codigo: '', horas_semanales: 4 });
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.nombre) return alert('El nombre es obligatorio');
+    if (!form.nombre.trim()) {
+      setError('El nombre de la materia es obligatorio.');
+      return;
+    }
     setLoading(true);
+    setError('');
     try {
       const res = await commonAPI.crearMateria(cursoId, form);
       onSaved(res);
       onClose();
     } catch (err) {
-      alert(err.message);
+      setError(err.message || 'No se pudo crear la materia.');
     } finally {
       setLoading(false);
     }
@@ -145,6 +156,7 @@ function FormCrearMateria({ cursoId, onClose, onSaved }) {
 
   return (
     <form onSubmit={handleSubmit}>
+      {error && <Alert type="error" onClose={() => setError('')}>{error}</Alert>}
       <div className="form-group">
         <label className="form-label">Nombre de la materia *</label>
         <input className="form-control" placeholder="Ej: Matemáticas" value={form.nombre} onChange={e => setForm({ ...form, nombre: e.target.value })} required />

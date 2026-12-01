@@ -1,12 +1,11 @@
-import { Component, useState, useEffect } from 'react';
+import { Component, useState, useEffect, lazy, Suspense } from 'react';
 import './index.css';
 import { authAPI, commonAPI } from './api';
-import { Sidebar, Topbar, Loading, NotificationPanel, Modal } from './components';
+import { Sidebar, Topbar, Loading, NotificationPanel, Modal, JoinSpaceModal } from './components';
 import { AuthManager } from './pages/Auth';
 import StudentDashboard from './pages/StudentDashboard';
 import MyTasks from './pages/MyTasks';
-import StudentProgress from './pages/StudentProgress';
-import { StudentGradesView, StudentFeedbackView, StudentEspaciosView } from './pages/StudentViews';
+import { StudentEspaciosView } from './pages/StudentViews';
 import TeacherDashboard from './pages/TeacherDashboard';
 import {
   TeacherTasksView,
@@ -17,17 +16,17 @@ import {
   TeacherStudentsView,
   TeacherReportsView
 } from './pages/TeacherViews';
-import { StudentResultsView } from './pages/StudentViews';
-import UserProfileView from './pages/UserProfileView';
-import ColegiosPage from './pages/ColegiosPage';
-import ColegioDetallePage from './pages/ColegioDetallePage';
-import CursoPage from './pages/CursoPage';
-import ImportStudentsPage from './pages/ImportStudentsPage';
-import ImportarCalificacionesPage from './pages/ImportarCalificacionesPage';
-import EspacioDetallePage from './pages/EspacioDetallePage';
-import ListaExcelDocente from './pages/ListaExcelDocente';
-import StudentPracticeView from './pages/StudentPracticeView';
-import StudentAcademicProgressView from './pages/StudentAcademicProgressView';
+
+const UserProfileView = lazy(() => import('./pages/UserProfileView'));
+const ColegiosPage = lazy(() => import('./pages/ColegiosPage'));
+const ColegioDetallePage = lazy(() => import('./pages/ColegioDetallePage'));
+const CursoPage = lazy(() => import('./pages/CursoPage'));
+const ImportStudentsPage = lazy(() => import('./pages/ImportStudentsPage'));
+const ImportarCalificacionesPage = lazy(() => import('./pages/ImportarCalificacionesPage'));
+const EspacioDetallePage = lazy(() => import('./pages/EspacioDetallePage'));
+const ListaExcelDocente = lazy(() => import('./pages/ListaExcelDocente'));
+const StudentPracticeView = lazy(() => import('./pages/StudentPracticeView'));
+const StudentAcademicProgressView = lazy(() => import('./pages/StudentAcademicProgressView'));
 
 function TeacherResultadosYNotasPage({ onNavigate, refreshKey, lastCreatedTask }) {
   const [subVista, setSubVista] = useState('planilla'); // 'planilla' | 'boletines'
@@ -64,14 +63,6 @@ function TeacherResultadosYNotasPage({ onNavigate, refreshKey, lastCreatedTask }
             Boletines Trimestrales, Analítica y Auditoría
           </button>
         </div>
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={() => onNavigate('lista-excel')}
-          style={{ fontSize: 12, padding: '5px 12px' }}
-        >
-          Ver Lista de Estudiantes
-        </button>
       </div>
 
       {subVista === 'planilla' ? (
@@ -195,6 +186,7 @@ export default function App() {
   const [notifications, setNotifications] = useState([]);
   const [showNotifs, setShowNotifs] = useState(false);
   const [showTeacherCreate, setShowTeacherCreate] = useState(false);
+  const [showStudentJoin, setShowStudentJoin] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [taskSyncVersion, setTaskSyncVersion] = useState(0);
   const [lastCreatedTask, setLastCreatedTask] = useState(null);
@@ -254,6 +246,28 @@ export default function App() {
   const handleMarkRead = async () => {
     await commonAPI.markNotificationsRead().catch(console.error);
     setNotifications(prev => prev.map(n => ({ ...n, leida: true })));
+  };
+
+  const handleSelectNotification = (n) => {
+    setShowNotifs(false);
+    if (!n) return;
+    const isTeacher = authState.user?.rol === 'DOCENTE';
+    const msgLower = String(n.mensaje || '').toLowerCase();
+    if (n.tarea_id) {
+      if (isTeacher) {
+        handleNavigate('entregas', { filterTaskId: n.tarea_id });
+      } else {
+        handleNavigate('tareas', { taskId: n.tarea_id });
+      }
+      return;
+    }
+    if (msgLower.includes('evaluación con ia') || msgLower.includes('evaluaciones ia') || msgLower.includes('simulador')) {
+      handleNavigate('evaluaciones-ia');
+      return;
+    }
+    if (n.espacio_id) {
+      handleNavigate(isTeacher ? 'espacio-detalle' : 'espacio_detail', { espacioId: n.espacio_id });
+    }
   };
 
   if (authState.loading) {
@@ -408,7 +422,7 @@ export default function App() {
             if (user?.rol === 'DOCENTE') {
               setShowTeacherCreate(true);
             } else {
-              handleNavigate('mis-espacios');
+              setShowStudentJoin(true);
             }
           }}
           onNavigate={handleNavigate}
@@ -419,16 +433,29 @@ export default function App() {
           <NotificationPanel
             notifications={notifications}
             onMarkRead={handleMarkRead}
+            onSelectNotification={handleSelectNotification}
             onClose={() => setShowNotifs(false)}
           />
         )}
 
         <main className="main-view-wrapper" style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
           <ViewErrorBoundary sectionKey={section} onReset={() => handleNavigate('dashboard')}>
-            {renderCurrentView()}
+            <Suspense fallback={<Loading text="Cargando vista..." />}>
+              {renderCurrentView()}
+            </Suspense>
           </ViewErrorBoundary>
         </main>
       </div>
+
+      {/* Modal: Join Space (Estudiante) */}
+      <JoinSpaceModal
+        open={showStudentJoin}
+        onClose={() => setShowStudentJoin(false)}
+        onSuccess={() => {
+          setShowStudentJoin(false);
+          handleNavigate('espacios');
+        }}
+      />
 
       {/* Modal: Create Task (Accessible from anywhere by Docente) */}
       <Modal

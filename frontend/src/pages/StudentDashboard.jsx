@@ -1,12 +1,11 @@
 import { useState, useEffect } from 'react';
 import {
   Inbox, Award, TrendingUp, Clock, AlertCircle,
-  ArrowRight, FileText, CheckCircle2, KeyRound,
-  BookOpen, Bell, Check, MessageSquare, Sparkles, Filter
+  ArrowRight, FileText, CheckCircle2,
+  BookOpen, Bell, Check, MessageSquare
 } from 'lucide-react';
 import { dashboardAPI, notificacionesAPI } from '../api';
 import { Loading } from '../components';
-import ModalUnirseEspacio from '../components/ModalUnirseEspacio';
 
 function getNotifConfig(tipo) {
   switch (tipo) {
@@ -97,7 +96,6 @@ function formatNotifTime(dateStr) {
 export default function StudentDashboard({ user, onNavigate }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [showJoinModal, setShowJoinModal] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [filterType, setFilterType] = useState('todas');
   const [markingRead, setMarkingRead] = useState(false);
@@ -159,38 +157,22 @@ export default function StudentDashboard({ user, onNavigate }) {
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button
-            className="btn btn-primary btn-sm"
-            style={{ background: '#1E3A8A', display: 'inline-flex', alignItems: 'center', gap: 6 }}
-            onClick={() => setShowJoinModal(true)}
-          >
-            <KeyRound size={14} /> Unirme a un espacio
-          </button>
-          <button
             className="btn btn-sm"
             style={{
               background: '#059669', color: '#FFFFFF', border: 'none',
               display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600
             }}
             onClick={() => {
-              const stId = user?.estudiante_id || user?.perfil_estudiante?.id;
+              const stId = user?.estudiante_id || user?.perfil_estudiante?.id || data?.estudiante_id;
               if (stId) {
                 window.open(`/api/v2/estudiantes/${stId}/boletin-pdf/`, '_blank');
               } else {
-                alert('Descargando tu boletín académico oficial...');
-                window.open(`/api/v2/estudiantes/1/boletin-pdf/`, '_blank');
+                onNavigate('calificaciones');
               }
             }}
             title="Descargar boletín oficial de calificaciones en formato PDF"
           >
             <FileText size={14} /> <span>Descargar Boletín (PDF)</span>
-          </button>
-          <button
-            className="btn btn-secondary btn-sm"
-            onClick={() => onNavigate('tareas')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <span>Ver mis tareas</span>
-            <ArrowRight size={14} />
           </button>
         </div>
       </div>
@@ -568,16 +550,6 @@ export default function StudentDashboard({ user, onNavigate }) {
         </div>
       </div>
 
-      {/* Modal: Unirme a un espacio */}
-      {showJoinModal && (
-        <ModalUnirseEspacio
-          onClose={() => setShowJoinModal(false)}
-          onSuccess={() => {
-            setShowJoinModal(false);
-            loadDashboard();
-          }}
-        />
-      )}
     </div>
   );
 }

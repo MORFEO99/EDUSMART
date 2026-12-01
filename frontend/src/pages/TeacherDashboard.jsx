@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import {
-  FolderGit2, CheckSquare, Inbox, Award, Plus, ArrowRight,
-  Clock, CheckCircle2, AlertCircle, FileText, User, FileSpreadsheet, School
+  CheckSquare, Inbox, Award, ArrowRight,
+  Clock, FileText, FileSpreadsheet, School, Sparkles
 } from 'lucide-react';
 import { dashboardAPI } from '../api';
 import { Loading } from '../components';
@@ -38,16 +38,17 @@ export default function TeacherDashboard({ user, onNavigate, onOpenCreateTask })
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <button
             className="btn btn-secondary"
-            onClick={() => onNavigate('espacios', { tab: 'excel' })}
+            onClick={() => onNavigate('resultados')}
             style={{ display: 'flex', alignItems: 'center', gap: 6, borderColor: '#1E3A8A', color: '#1E3A8A', fontWeight: 600 }}
           >
-            <FileSpreadsheet size={16} color="#1E3A8A" /> Lista Estudiantes (Excel)
+            <FileSpreadsheet size={16} color="#1E3A8A" /> Planilla de Notas (Excel)
           </button>
-          <button className="btn btn-secondary" onClick={() => onNavigate('colegios')}>
-            <School size={16} /> Ver colegios y cursos
-          </button>
-          <button className="btn btn-primary" onClick={onOpenCreateTask} style={{ background: '#1E3A8A' }}>
-            <Plus size={16} /> Publicar tarea
+          <button
+            className="btn btn-primary"
+            onClick={() => onNavigate('evaluaciones-ia')}
+            style={{ background: '#4338CA', display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}
+          >
+            <Sparkles size={16} /> Evaluaciones IA
           </button>
         </div>
       </div>
@@ -76,7 +77,7 @@ export default function TeacherDashboard({ user, onNavigate, onOpenCreateTask })
           </div>
         </div>
 
-        <div className="kpi-card" onClick={() => onNavigate('tareas')} style={{ cursor: 'pointer' }}>
+        <div className="kpi-card" onClick={() => onNavigate('entregas')} style={{ cursor: 'pointer' }}>
           <div className="kpi-icon-box kpi-icon-yellow">
             <Inbox size={22} />
           </div>
@@ -87,7 +88,7 @@ export default function TeacherDashboard({ user, onNavigate, onOpenCreateTask })
           </div>
         </div>
 
-        <div className="kpi-card">
+        <div className="kpi-card" onClick={() => onNavigate('resultados')} style={{ cursor: 'pointer' }}>
           <div className="kpi-icon-box kpi-icon-green">
             <Award size={22} />
           </div>
@@ -100,7 +101,7 @@ export default function TeacherDashboard({ user, onNavigate, onOpenCreateTask })
       </div>
 
       {/* Main Grid: Overview & Recent Submissions */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.8fr', gap: 24 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 24 }}>
         <div>
           {/* Últimas Tareas Publicadas */}
           <div>
@@ -135,7 +136,7 @@ export default function TeacherDashboard({ user, onNavigate, onOpenCreateTask })
                   <div className="task-action-col">
                     <button
                       className="btn btn-primary btn-sm"
-                      onClick={() => onNavigate('tareas', { taskId: t.id })}
+                      onClick={() => onNavigate('entregas', { filterTaskId: t.id })}
                     >
                       Ver entregas
                     </button>
@@ -152,8 +153,8 @@ export default function TeacherDashboard({ user, onNavigate, onOpenCreateTask })
             <h3 style={{ fontSize: 16, fontWeight: 700, color: '#0F172A' }}>
               Entregas recientes de estudiantes
             </h3>
-            <button className="btn btn-secondary btn-sm" onClick={() => onNavigate('actividad')}>
-              Feed completo
+            <button className="btn btn-secondary btn-sm" onClick={() => onNavigate('entregas')}>
+              Ver todas
             </button>
           </div>
 
@@ -190,7 +191,7 @@ export default function TeacherDashboard({ user, onNavigate, onOpenCreateTask })
                   <div style={{ display: 'flex', alignItems: 'center' }}>
                     <button
                       className="btn btn-secondary btn-sm"
-                      onClick={() => onNavigate('tareas', { taskId: act.tarea_id })}
+                      onClick={() => onNavigate('entregas', { filterTaskId: act.tarea_id })}
                     >
                       {act.calificada ? 'Ver nota' : 'Revisar'}
                     </button>
