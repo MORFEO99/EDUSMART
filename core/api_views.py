@@ -64,9 +64,8 @@ from .mongo_services import (
 
 # ==== ENDPOINTS PARA CALIFICACIONES Y REAPERTURA DE ENTREGAS ====
 
-@api_view(['PATCH'])
+@api_view(['PATCH', 'PUT', 'POST'])
 @permission_classes([IsAuthenticated])
-@transaction.atomic
 def api_editar_calificacion(request, calificacion_id):
     """Permite a un docente editar la nota y observaciones de una calificación existente.
     Recalcula automáticamente los promedios, el progreso y los boletines.
@@ -76,7 +75,7 @@ def api_editar_calificacion(request, calificacion_id):
         return Response({'error': 'Solo docentes pueden editar calificaciones.'}, status=status.HTTP_403_FORBIDDEN)
 
     cal = get_object_or_404(
-        Calificacion.objects.select_related('entrega__tarea__espacio__materia', 'entrega__estudiante'),
+        Calificacion.objects.select_related('entrega__tarea__espacio__materia', 'entrega__estudiante__usuario'),
         pk=calificacion_id
     )
     permiso_ok, err_msg = verificar_permiso_docente(user, entrega=cal.entrega)
@@ -106,15 +105,31 @@ def api_editar_calificacion(request, calificacion_id):
         motivo=motivo,
         actualizar_retro=actualizar_retro,
         notify=True,
+        es_edicion=True,
     )
 
     trim_actual = determinar_trimestre(cal.entrega.tarea.fecha_limite or cal.entrega.tarea.fecha_publicacion)
     resumen = calcular_resumen_academico_estudiante(cal.entrega.estudiante, trimestre=trim_actual)
     mat_item = next((m for m in resumen['materias'] if m['espacio_id'] == cal.entrega.tarea.espacio_id), None)
 
-    data = dict(CalificacionSerializer(cal).data)
+    try:
+        log_actividad(
+            usuario_id=user.id,
+            accion='EDITAR_CALIFICACION',
+            detalle=f"Modificación de nota {nota_anterior} -> {nota_valida}/100 en '{cal.entrega.tarea.titulo}'",
+            espacio_id=cal.entrega.tarea.espacio_id,
+            tarea_id=cal.entrega.tarea_id,
+            extra={'nota_anterior': nota_anterior, 'nota_nueva': nota_valida, 'motivo': motivo},
+        )
+    except Exception:
+        pass
+
+    cal_data = dict(CalificacionSerializer(cal).data)
+    data = dict(cal_data)
     data.update({
         'message': f"Calificación actualizada exitosamente ({nota_valida}/100).",
+        'calificacion': cal_data,
+        'entrega_id': cal.entrega_id,
         'estado': cal.entrega.estado,
         'promedio_materia': mat_item['promedio'] if mat_item else nota_valida,
         'promedio_general': progreso.promedio if progreso else resumen['promedio_general'],
@@ -1065,14 +1080,16 @@ def api_tarea_entregas(request, pk):
     })
 
 
-@api_view(['POST'])
-@transaction.atomic
+@api_view(['POST', 'PUT', 'PATCH'])
 def api_calificar_entrega(request, pk):
     user = request.user
     if not user.is_authenticated or user.rol != 'DOCENTE' or not hasattr(user, 'perfil_docente'):
         return Response({'error': 'Acceso solo para docentes.'}, status=status.HTTP_403_FORBIDDEN)
 
-    entrega = get_object_or_404(Entrega, id=pk)
+    entrega = get_object_or_404(
+        Entrega.objects.select_related('tarea__espacio__materia', 'estudiante__usuario'),
+        id=pk
+    )
 
     # Verificación estricta de asignación docente
     permiso_ok, err_msg = verificar_permiso_docente(user, entrega=entrega)
@@ -1088,7 +1105,8 @@ def api_calificar_entrega(request, pk):
     if nota < 0 or nota > 100:
         return Response({'error': 'La nota debe estar entre 0 y 100.'}, status=status.HTTP_400_BAD_REQUEST)
 
-    retro_comentario = (data.get('retroalimentacion') or '').strip()
+    actualizar_retro = 'retroalimentacion' in data
+    retro_comentario = (data.get('retroalimentacion') or '').strip() if actualizar_retro else None
     motivo = (data.get('motivo') or 'Actualización de calificación').strip()
 
     calificacion, created, nota_anterior, retro_text, progreso = guardar_o_actualizar_calificacion(
@@ -1098,8 +1116,9 @@ def api_calificar_entrega(request, pk):
         nota=nota,
         retroalimentacion=retro_comentario,
         motivo=motivo,
-        actualizar_retro=True,
+        actualizar_retro=actualizar_retro,
         notify=True,
+        es_edicion=True,
     )
 
     # Calcular promedios actualizados en tiempo real
@@ -1119,7 +1138,7 @@ def api_calificar_entrega(request, pk):
     except Exception:
         pass
 
-    # MongoDB: registrar calificacion en log de actividad
+    # MongoDB: registrar calificacion en log de actividad (fuera de la transacción SQL)
     try:
         estudiante_id = entrega.estudiante.usuario.id
         log_actividad(
@@ -1147,14 +1166,18 @@ def api_calificar_entrega(request, pk):
     except Exception:
         pass
 
+    cal_data = dict(CalificacionSerializer(calificacion).data)
     return Response({
+        **cal_data,
         'message': f"Calificación guardada y sincronizada exitosamente ({nota}/100).",
-        'calificacion': CalificacionSerializer(calificacion).data,
+        'calificacion': cal_data,
+        'entrega_id': entrega.id,
         'estado': entrega.estado,
         'promedio_materia': promedio_materia,
         'promedio_general': promedio_general,
         'nota_anterior': nota_anterior,
-        'nota_nueva': nota
+        'nota_nueva': nota,
+        'retroalimentacion': retro_text,
     })
 
 
@@ -1235,17 +1258,18 @@ def api_modificar_calificacion_actividad(request):
 
 
 @api_view(['GET'])
-def api_historial_calificaciones(request):
+def api_historial_calificaciones(request, calificacion_id=None):
     """
     Retorna el historial de auditoría de modificaciones de calificaciones.
-    Permite filtrar por estudiante, tarea, materia, curso o trimestre.
+    Permite filtrar por calificacion_id, estudiante, tarea, materia, curso o trimestre.
     """
     user = request.user
     if not user.is_authenticated:
         return Response({'error': 'No autenticado.'}, status=status.HTTP_401_UNAUTHORIZED)
 
     qs = HistorialCalificacion.objects.all().select_related(
-        'estudiante__usuario', 'docente__usuario', 'materia', 'tarea', 'tarea__espacio', 'usuario'
+        'estudiante__usuario', 'docente__usuario', 'materia', 'tarea', 'tarea__espacio', 'usuario',
+        'calificacion__entrega__estudiante__usuario', 'calificacion__entrega__tarea__espacio__materia'
     )
 
     if user.rol == 'DOCENTE':
@@ -1279,12 +1303,15 @@ def api_historial_calificaciones(request):
         except ValueError:
             return None
 
+    cal_id = calificacion_id or _safe_int(request.GET.get('calificacion_id'))
     estudiante_id = _safe_int(request.GET.get('estudiante_id'))
     tarea_id = _safe_int(request.GET.get('tarea_id'))
     materia_id = _safe_int(request.GET.get('materia_id'))
     curso_id = _safe_int(request.GET.get('curso_id'))
     trimestre = (request.GET.get('trimestre') or '').strip()
 
+    if cal_id:
+        qs = qs.filter(calificacion_id=cal_id)
     if estudiante_id:
         qs = qs.filter(estudiante_id=estudiante_id)
     if tarea_id:
@@ -1296,7 +1323,7 @@ def api_historial_calificaciones(request):
     if trimestre and trimestre.lower() not in ('undefined', 'null', 'all'):
         qs = qs.filter(trimestre=trimestre)
 
-    serializer = HistorialCalificacionSerializer(qs[:100], many=True)
+    serializer = HistorialCalificacionSerializer(qs.order_by('-fecha_cambio')[:100], many=True)
     return Response(serializer.data)
 
 
@@ -1755,7 +1782,10 @@ def api_tarea_vistas(request, pk):
     if user.rol != 'DOCENTE' or not hasattr(user, 'perfil_docente'):
         return Response({'error': 'Solo docentes pueden consultar las vistas.'}, status=status.HTTP_403_FORBIDDEN)
 
-    tarea = get_object_or_404(Tarea, id=pk, docente=user.perfil_docente)
+    tarea = get_object_or_404(Tarea, id=pk)
+    permiso_ok, err_msg = verificar_permiso_docente(user, tarea=tarea)
+    if not permiso_ok:
+        return Response({'error': err_msg or 'No tienes permiso para consultar las vistas de esta tarea.'}, status=status.HTTP_403_FORBIDDEN)
     espacio = tarea.espacio
     cur = espacio.curso
     col = espacio.colegio or (cur.colegio if cur else None)
@@ -1800,6 +1830,9 @@ def api_tarea_vistas(request, pk):
             else:
                 estado_entrega = 'PENDIENTE_REVISION'
 
+        cal_obj = getattr(entrega, 'calificacion', None) if entrega else None
+        retro_str = cal_obj.retroalimentacion.comentario if (cal_obj and hasattr(cal_obj, 'retroalimentacion') and cal_obj.retroalimentacion) else ''
+
         listado.append({
             'estudiante_id': est.id,
             'nombre_completo': est.usuario.nombre_completo,
@@ -1815,8 +1848,9 @@ def api_tarea_vistas(request, pk):
             'archivo_url': entrega.archivo_url if entrega else None,
             'fecha_entrega': entrega.fecha_entrega.strftime('%d/%m/%Y %H:%M') if entrega else None,
             'estado_entrega': estado_entrega,
-            'nota': entrega.calificacion.nota if entrega and hasattr(entrega, 'calificacion') else None,
-            'retroalimentacion': entrega.calificacion.retroalimentacion.comentario if entrega and hasattr(entrega, 'calificacion') and hasattr(entrega.calificacion, 'retroalimentacion') else ''
+            'nota': cal_obj.nota if cal_obj else None,
+            'retroalimentacion': retro_str,
+            'calificacion': {'id': cal_obj.id, 'nota': cal_obj.nota, 'retroalimentacion': retro_str} if cal_obj else None,
         })
 
     total_est = len(listado)

@@ -1,21 +1,12 @@
 import logging
+import threading
 from django.conf import settings
 from django.core.mail import send_mail
 
 logger = logging.getLogger('edusmart.email')
 
 
-def send_system_email(to_email, subject, text_content, html_content=None):
-    """
-    Envía un correo electrónico transaccional de manera segura.
-    Retorna True si el envío fue exitoso o se procesó correctamente, False si hubo error.
-    """
-    if not to_email or '@' not in to_email:
-        logger.warning(f"[Email] Destinatario inválido omitido: {to_email}")
-        return False
-
-    from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', 'EduSmart <noreply@edusmart.edu>')
-
+def _dispatch_mail(subject, text_content, from_email, to_email, html_content):
     try:
         send_mail(
             subject=f"[EduSmart] {subject}",
@@ -30,6 +21,35 @@ def send_system_email(to_email, subject, text_content, html_content=None):
     except Exception as e:
         logger.error(f"[Email] Error al enviar correo a {to_email}: {e}")
         return False
+
+
+def send_system_email(to_email, subject, text_content, html_content=None):
+    """
+    Envía un correo electrónico transaccional de manera segura y sin bloquear el request HTTP.
+    Retorna True si el envío fue exitoso o encolado correctamente, False si hubo error.
+    """
+    if not to_email or '@' not in to_email:
+        logger.warning(f"[Email] Destinatario inválido omitido: {to_email}")
+        return False
+
+    backend = getattr(settings, 'EMAIL_BACKEND', '')
+    if 'smtp' in backend.lower():
+        if not getattr(settings, 'EMAIL_HOST_USER', '') or not getattr(settings, 'EMAIL_HOST_PASSWORD', ''):
+            logger.info(f"[Email] Credenciales SMTP no configuradas; correo omitido para {to_email}")
+            return False
+
+    from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', 'EduSmart <noreply@edusmart.edu>')
+
+    if 'smtp' in backend.lower():
+        t = threading.Thread(
+            target=_dispatch_mail,
+            args=(subject, text_content, from_email, to_email, html_content),
+            daemon=True,
+        )
+        t.start()
+        return True
+
+    return _dispatch_mail(subject, text_content, from_email, to_email, html_content)
 
 
 def send_task_notification_email(estudiante, tarea):

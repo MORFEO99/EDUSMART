@@ -17,6 +17,7 @@ import RubricaEditor from '../components/RubricaEditor';
 // MODAL: GRADE SUBMISSION (CALIFICAR ENTREGA)
 // ============================================================
 export function GradeSubmissionModal({ entrega, onClose, onSuccess }) {
+  const calificacionId = entrega?.calificacion?.id ?? entrega?.calificacion_id ?? null;
   const initialNota = entrega?.calificacion?.nota ?? entrega?.nota ?? '';
   const initialRetro = (() => {
     const r = entrega?.calificacion?.retroalimentacion ?? entrega?.retroalimentacion;
@@ -24,7 +25,7 @@ export function GradeSubmissionModal({ entrega, onClose, onSuccess }) {
     return typeof r === 'object' ? (r.comentario || '') : String(r);
   })();
   const isEditing = initialNota !== null && initialNota !== undefined && initialNota !== '';
-  const [nota, setNota] = useState(isEditing ? initialNota : '');
+  const [nota, setNota] = useState(isEditing ? String(initialNota) : '');
   const [retro, setRetro] = useState(initialRetro);
   const [motivo, setMotivo] = useState(isEditing ? 'Corrección y reevaluación docente' : 'Calificación inicial de actividad');
   const [loading, setLoading] = useState(false);
@@ -41,25 +42,34 @@ export function GradeSubmissionModal({ entrega, onClose, onSuccess }) {
     setLoading(true);
     setError('');
     try {
+      const motivoClean = (motivo || '').trim().slice(0, 500) || (isEditing ? 'Corrección y reevaluación docente' : 'Calificación inicial de actividad');
       let res;
-      if (isEditing && entrega?.calificacion?.id) {
-        res = await teacherAPI.editarCalificacion(entrega.calificacion.id, {
+      if (isEditing && calificacionId) {
+        res = await teacherAPI.editarCalificacion(calificacionId, {
           nota: val,
           retroalimentacion: retro,
-          motivo: motivo.trim() || 'Actualización de calificación'
+          motivo: motivoClean
         });
       } else {
         res = await teacherAPI.gradeSubmission(entrega.entrega_id || entrega.id, {
           nota: val,
           retroalimentacion: retro,
-          motivo: motivo.trim() || 'Actualización de calificación'
+          motivo: motivoClean
         });
       }
-      setSavedData(res || { nota: val });
+      const updatedPayload = {
+        ...(res || {}),
+        nota: val,
+        retroalimentacion: retro,
+        motivo: motivoClean,
+        calificacion_id: res?.id || res?.calificacion?.id || calificacionId,
+        entrega_id: entrega.entrega_id || entrega.id
+      };
+      setSavedData(updatedPayload);
+      onSuccess?.(updatedPayload);
       setTimeout(() => {
-        onSuccess?.(res);
         onClose?.();
-      }, 1000);
+      }, 750);
     } catch (err) {
       setError(err.message || 'Error al guardar la calificación.');
     } finally {
@@ -141,15 +151,15 @@ export function GradeSubmissionModal({ entrega, onClose, onSuccess }) {
 
       <div className="form-group">
         <label className="form-label" style={{ fontWeight: 700 }}>
-          Motivo de la calificación / modificación <span className="required">*</span>
+          Motivo de la calificación / modificación
         </label>
         <input
           className="form-control"
           type="text"
+          maxLength={500}
           placeholder="Ej: Corrección de cálculo, revisión de informe adjunto, rúbrica reevaluada..."
           value={motivo}
-          onChange={(e) => setMotivo(e.target.value)}
-          required
+          onChange={(e) => setMotivo(e.target.value.slice(0, 500))}
         />
         <span style={{ fontSize: 11, color: '#64748B' }}>Este motivo queda registrado en el historial oficial de auditoría.</span>
       </div>
@@ -171,7 +181,7 @@ export function GradeSubmissionModal({ entrega, onClose, onSuccess }) {
         <button type="button" className="btn btn-secondary" onClick={onClose}>Cancelar</button>
         <button type="submit" className="btn btn-primary" disabled={loading} style={{ background: '#1E3A8A', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <Award size={14} />
-          {loading ? 'Guardando...' : (isEditing ? 'Guardar y Sincronizar Corrección' : 'Guardar modificación') }
+          {loading ? 'Guardando...' : (isEditing ? 'Guardar modificación' : 'Asignar calificación')}
         </button>
       </div>
     </form>
@@ -532,7 +542,7 @@ export function TareaVistasModal({ tareaId, tareaTitulo, onClose, onGrading }) {
                                   onClick={async () => {
                                     try {
                                       await teacherAPI.reabrirEntrega(est.entrega_id || est.id);
-                                      if (typeof onSuccess === 'function') onSuccess();
+                                      loadData();
                                     } catch (e) {
                                       alert(e.message || 'Error al reabrir la entrega');
                                     }
@@ -2387,8 +2397,22 @@ export function TeacherSubmissionsView({ initialTaskId }) {
           tareaTitulo={viewsModalTask.titulo}
           onClose={() => setViewsModalTask(null)}
           onGrading={(est) => {
-            const ent = submissions.find(s => s.tarea_id === viewsModalTask.id && s.estudiante_id === est.estudiante_id);
-            if (ent) setGradingEntrega(ent);
+            const ent = submissions.find(s => s.tarea_id === viewsModalTask.id && s.estudiante_id === est.estudiante_id) || {
+              id: est.entrega_id,
+              entrega_id: est.entrega_id,
+              tarea_id: viewsModalTask.id,
+              tarea_titulo: viewsModalTask.titulo,
+              estudiante_id: est.estudiante_id,
+              estudiante_nombre: est.nombre_completo,
+              estudiante_matricula: est.matricula,
+              archivo_nombre: est.archivo_nombre,
+              archivo_url: est.archivo_url,
+              fecha_entrega: est.fecha_entrega,
+              nota: est.nota,
+              retroalimentacion: est.retroalimentacion,
+              calificacion: est.calificacion || null,
+            };
+            if (ent.entrega_id || ent.id) setGradingEntrega(ent);
           }}
         />
       )}
@@ -2397,16 +2421,55 @@ export function TeacherSubmissionsView({ initialTaskId }) {
       <Modal
         open={!!gradingEntrega}
         onClose={() => setGradingEntrega(null)}
-        title="Evaluacion y Retroalimentacion Pedagogica"
+        title="Evaluación y Retroalimentación Pedagógica"
       >
         {gradingEntrega && (
           <GradeSubmissionModal
             entrega={gradingEntrega}
             onClose={() => setGradingEntrega(null)}
-            onSuccess={() => loadSubmissions()}
+            onSuccess={(updated) => {
+              if (updated) {
+                const targetId = updated.entrega_id || gradingEntrega.entrega_id || gradingEntrega.id;
+                const newCalId = updated.calificacion_id || updated.id || gradingEntrega.calificacion?.id;
+                setSubmissions(prev => prev.map(s => {
+                  if ((s.entrega_id || s.id) === targetId) {
+                    return {
+                      ...s,
+                      estado: updated.estado || 'CALIFICADO',
+                      nota: updated.nota,
+                      retroalimentacion: updated.retroalimentacion ?? s.retroalimentacion,
+                      calificacion: {
+                        id: newCalId,
+                        nota: updated.nota,
+                        retroalimentacion: updated.retroalimentacion ?? s.retroalimentacion ?? ''
+                      }
+                    };
+                  }
+                  return s;
+                }));
+              }
+              teacherAPI.allSubmissions()
+                .then(res => { if (Array.isArray(res)) setSubmissions(res); })
+                .catch(console.error);
+            }}
           />
         )}
       </Modal>
+
+      {/* MODAL: HISTORIAL DE CAMBIOS DE CALIFICACIÓN */}
+      {historyTarget && (
+        <Modal
+          open={true}
+          onClose={() => setHistoryTarget(null)}
+          title={`Historial de Calificación — ${historyTarget.student?.nombre_completo || ''}`}
+        >
+          <AuditHistoryModal
+            student={historyTarget.student}
+            tareaId={historyTarget.tareaId}
+            onClose={() => setHistoryTarget(null)}
+          />
+        </Modal>
+      )}
 
       {/* MODAL: DEVOLVER ENTREGA */}
       {devolverEntrega && (
@@ -4049,7 +4112,7 @@ function BoletinManagerModal({ student, cursoActual, onClose, onUpdated }) {
 // ============================================================
 // MODAL: HISTORIAL DE AUDITORÍA DE CALIFICACIONES
 // ============================================================
-function AuditHistoryModal({ student, materiaId, cursoId, onClose }) {
+function AuditHistoryModal({ student, materiaId, cursoId, tareaId, calificacionId, onClose }) {
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -4060,12 +4123,14 @@ function AuditHistoryModal({ student, materiaId, cursoId, onClose }) {
     teacherAPI.historialCalificaciones({
       estudiante_id: student?.id,
       materia_id: materiaId,
-      curso_id: cursoId
+      curso_id: cursoId,
+      tarea_id: tareaId,
+      calificacion_id: calificacionId
     })
       .then(res => setLogs(Array.isArray(res) ? res : []))
       .catch(err => setError(err.message || 'Error al cargar historial de auditoría.'))
       .finally(() => setLoading(false));
-  }, [student?.id, materiaId, cursoId]);
+  }, [student?.id, materiaId, cursoId, tareaId, calificacionId]);
 
   const filtered = logs.filter(l =>
     !filterText ||
@@ -4119,7 +4184,7 @@ function AuditHistoryModal({ student, materiaId, cursoId, onClose }) {
               {filtered.map(l => (
                 <tr key={l.id} style={{ borderBottom: '1px solid #F1F5F9' }}>
                   <td style={{ padding: '8px 10px', color: '#64748B', whiteSpace: 'nowrap', fontSize: 11 }}>
-                    {l.fecha_modificacion?.slice(0, 16).replace('T', ' ')}
+                    {l.fecha_formateada || l.fecha_cambio?.slice(0, 16).replace('T', ' ') || l.fecha_modificacion?.slice(0, 16).replace('T', ' ')}
                   </td>
                   <td style={{ padding: '8px 10px', fontWeight: 700, color: '#0F172A' }}>
                     {l.estudiante_nombre}

@@ -263,7 +263,7 @@ function EntregasTarea({ tarea, onCalificar }) {
                 style={{ fontSize: 11, flexShrink: 0 }}
                 onClick={() => onCalificar({ ...ent, tarea_titulo: tarea.titulo, tarea_id: tarea.id })}
               >
-                <Award size={12} /> {ent.calificacion ? 'Editar' : 'Calificar'}
+                <Award size={12} /> {ent.calificacion ? 'Modificar nota' : 'Calificar'}
               </button>
             </div>
           ))}
@@ -985,7 +985,7 @@ export default function EspacioDetallePage({ espacioId, onBack, user, defaultTab
 
       {/* Grade modal */}
       {gradingEntrega && (
-        <Modal open={true} onClose={() => setGradingEntrega(null)} title="Calificar entrega">
+        <Modal open={true} onClose={() => setGradingEntrega(null)} title="Evaluación y Retroalimentación Pedagógica">
           <GradeSubmissionModal
             entrega={gradingEntrega}
             onClose={() => setGradingEntrega(null)}

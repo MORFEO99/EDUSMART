@@ -42,6 +42,7 @@ urlpatterns = [
     path('api/entregas/pendientes/', api_views.api_entregas_pendientes, name='api_entregas_pendientes'),
     path('api/calificaciones/modificar-actividad/', api_views.api_modificar_calificacion_actividad, name='api_modificar_calificacion_actividad'),
     path('api/calificaciones/historial/', api_views.api_historial_calificaciones, name='api_historial_calificaciones'),
+    path('api/calificaciones/<int:calificacion_id>/historial/', api_views.api_historial_calificaciones, name='api_calificacion_historial_detail'),
     path('api/docente/boletines/', api_views.api_docente_boletines, name='api_docente_boletines'),
     path('api/docente/boletines/gestionar/', api_views.api_gestionar_boletin, name='api_gestionar_boletin'),
 

@@ -35,6 +35,8 @@ def _docente_tiene_acceso_tarea(docente, tarea):
             return True
         if tarea.espacio.materia and tarea.espacio.materia.docente_id == docente.id:
             return True
+        if not tarea.espacio.materia and tarea.espacio.curso and _docente_tiene_acceso_curso(docente, tarea.espacio.curso):
+            return True
     return False
 
 
@@ -42,6 +44,8 @@ def _docente_tiene_acceso_espacio(docente, espacio):
     if espacio.docente_id == docente.id:
         return True
     if espacio.materia and espacio.materia.docente_id == docente.id:
+        return True
+    if not espacio.materia and espacio.curso and _docente_tiene_acceso_curso(docente, espacio.curso):
         return True
     return False
 
@@ -58,6 +62,10 @@ def _docente_tiene_acceso_estudiante(docente, estudiante, espacio=None):
         if espacio.id in estudiante.get_espacios_ids():
             return True
         if Entrega.objects.filter(tarea__espacio=espacio, estudiante=estudiante).exists():
+            return True
+        if espacio.curso_id and estudiante.cursos_inscritos.filter(curso_id=espacio.curso_id, estado='ACTIVO').exists():
+            return True
+        if espacio.materia and espacio.materia.curso_id and estudiante.cursos_inscritos.filter(curso_id=espacio.materia.curso_id, estado='ACTIVO').exists():
             return True
         return False
 
@@ -97,6 +105,7 @@ def verificar_permiso_docente(user, tarea=None, entrega=None, materia=None, espa
         return False, "Acceso restringido únicamente a personal docente."
 
     docente = user.perfil_docente
+    espacio_explicito = espacio is not None
 
     if entrega and not tarea:
         tarea = entrega.tarea
@@ -117,7 +126,7 @@ def verificar_permiso_docente(user, tarea=None, entrega=None, materia=None, espa
         if not tiene_materia:
             return False, "No tienes asignada esta materia."
 
-    if espacio:
+    if espacio_explicito and espacio:
         if not _docente_tiene_acceso_espacio(docente, espacio):
             return False, "No tienes acceso a este espacio académico."
 
@@ -336,7 +345,7 @@ def calcular_resumen_academico_estudiante(estudiante, trimestre='all', incluir_p
 @transaction.atomic
 def recalcular_todo_estudiante(estudiante, tarea=None, nota_anterior=None, nota_nueva=None,
                                docente=None, usuario=None, motivo='', calificacion_obj=None,
-                               observacion_modificada=False):
+                               observacion_modificada=False, es_edicion=False):
     """
     Sincronización integral y automática en cascada:
     1. Registra auditoría inmutable en HistorialCalificacion si se modificó una calificación.
@@ -351,7 +360,7 @@ def recalcular_todo_estudiante(estudiante, tarea=None, nota_anterior=None, nota_
     hubo_cambio_nota = (
         nota_anterior is not None
         and nota_nueva is not None
-        and (float(nota_anterior) != float(nota_nueva) or observacion_modificada)
+        and (float(nota_anterior) != float(nota_nueva) or observacion_modificada or es_edicion)
     )
 
     # 1. Auditoría inmutable de modificaciones
@@ -433,7 +442,8 @@ def guardar_o_actualizar_calificacion(
     retroalimentacion=None,
     motivo='',
     actualizar_retro=False,
-    notify=True
+    notify=True,
+    es_edicion=False
 ):
     """
     Punto único y atómico para asignar o modificar la calificación de una entrega.
@@ -509,7 +519,8 @@ def guardar_o_actualizar_calificacion(
         usuario=usuario,
         motivo=motivo or ('Calificación inicial' if created else 'Actualización de calificación'),
         calificacion_obj=calificacion,
-        observacion_modificada=observacion_modificada
+        observacion_modificada=observacion_modificada,
+        es_edicion=bool(es_edicion and not created)
     )
 
     if notify:

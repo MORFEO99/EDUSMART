@@ -156,7 +156,11 @@ class Estudiante(models.Model):
         cursos_ids = list(self.cursos_inscritos.filter(estado='ACTIVO').values_list('curso_id', flat=True))
         from django.apps import apps
         EspacioModel = apps.get_model('core', 'Espacio')
-        de_cursos = set(EspacioModel.objects.filter(curso_id__in=cursos_ids).values_list('id', flat=True))
+        de_cursos = set(
+            EspacioModel.objects.filter(
+                Q(curso_id__in=cursos_ids) | Q(materia__curso_id__in=cursos_ids)
+            ).values_list('id', flat=True)
+        )
         return list(directos.union(de_cursos))
 
 

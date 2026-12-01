@@ -9,7 +9,8 @@ from django.utils.encoding import force_bytes
 
 from core.models import (
     Usuario, Docente, Estudiante, Espacio, MiembroEspacio,
-    Tarea, Entrega, Calificacion, Colegio, Curso
+    Tarea, Entrega, Calificacion, Colegio, Curso, Materia,
+    HistorialCalificacion, Retroalimentacion
 )
 from core.validators import (
     validate_grade, validate_file_size, validate_file_extension, sanitize_filename
@@ -254,3 +255,126 @@ class SwaggerOpenAPITestCase(TestCase):
 
         res_docs = self.client.get('/api/docs/')
         self.assertEqual(res_docs.status_code, 200)
+
+
+class GradeModificationAndHistoryTestCase(TestCase):
+    """Pruebas integrales de edición de notas calificadas, reapertura, permisos e historial."""
+
+    def setUp(self):
+        self.client = Client()
+        self.colegio = Colegio.objects.create(nombre='Colegio Prueba')
+        self.curso = Curso.objects.create(
+            colegio=self.colegio, nombre='6to A', grado='6to', paralelo='A'
+        )
+
+        self.user_doc = Usuario.objects.create_user(
+            username='prof_titular', email='prof_titular@test.edu', password='password123',
+            rol='DOCENTE', first_name='Juan', last_name='Pérez'
+        )
+        self.docente = Docente.objects.create(usuario=self.user_doc)
+
+        self.user_otro_doc = Usuario.objects.create_user(
+            username='prof_ajeno', email='prof_ajeno@test.edu', password='password123',
+            rol='DOCENTE', first_name='Pedro', last_name='Ajeno'
+        )
+        self.otro_docente = Docente.objects.create(usuario=self.user_otro_doc)
+
+        self.user_est = Usuario.objects.create_user(
+            username='alumno_nota', email='alumno_nota@test.edu', password='password123',
+            rol='ESTUDIANTE', first_name='Carlos', last_name='Gómez'
+        )
+        self.estudiante = Estudiante.objects.create(usuario=self.user_est)
+
+        self.materia = Materia.objects.create(
+            curso=self.curso, docente=self.docente, nombre='Matemáticas'
+        )
+        self.espacio = Espacio.objects.create(
+            nombre='Matemáticas', codigo='MAT6A', docente=self.docente,
+            colegio=self.colegio, curso=self.curso, materia=self.materia
+        )
+        MiembroEspacio.objects.create(espacio=self.espacio, estudiante=self.estudiante)
+
+        self.tarea = Tarea.objects.create(
+            espacio=self.espacio, docente=self.docente,
+            titulo='Taller de Trigonometría', descripcion='Ejercicios',
+            fecha_limite=timezone.now() + timedelta(days=3), puntaje_maximo=100
+        )
+        self.entrega = Entrega.objects.create(
+            tarea=self.tarea, estudiante=self.estudiante, estado='RETROALIMENTADA'
+        )
+        self.calificacion = Calificacion.objects.create(
+            entrega=self.entrega, nota=90.0, docente=self.docente
+        )
+        Retroalimentacion.objects.create(
+            calificacion=self.calificacion, comentario='Buen trabajo inicial'
+        )
+
+    def test_patch_editar_calificacion_saves_and_logs_history(self):
+        self.client.force_login(self.user_doc)
+        motivo_largo = 'Revisión detallada de procedimiento paso a paso. ' * 8
+        res = self.client.patch(
+            f'/api/calificaciones/{self.calificacion.id}/editar/',
+            {
+                'nota': 97.5,
+                'retroalimentacion': 'Excelente corrección final',
+                'motivo': motivo_largo,
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body['nota'], 97.5)
+        self.assertEqual(body['retroalimentacion'], 'Excelente corrección final')
+
+        self.calificacion.refresh_from_db()
+        self.assertEqual(self.calificacion.nota, 97.5)
+        self.assertEqual(self.calificacion.retroalimentacion.comentario, 'Excelente corrección final')
+
+        hist = HistorialCalificacion.objects.filter(calificacion=self.calificacion)
+        self.assertEqual(hist.count(), 1)
+        self.assertEqual(hist.first().nota_anterior, 90.0)
+        self.assertEqual(hist.first().nota_nueva, 97.5)
+
+        # Endpoint de historial general y por calificacion_id
+        res_h1 = self.client.get(f'/api/calificaciones/{self.calificacion.id}/historial/')
+        self.assertEqual(res_h1.status_code, 200)
+        self.assertEqual(len(res_h1.json()), 1)
+
+    def test_post_calificar_existing_grade_production_smtp_no_500(self):
+        self.client.force_login(self.user_doc)
+        with self.settings(
+            DEBUG=False,
+            EMAIL_BACKEND='django.core.mail.backends.smtp.EmailBackend',
+            EMAIL_HOST_USER='',
+            EMAIL_HOST_PASSWORD='',
+        ):
+            res = self.client.post(
+                f'/api/entregas/{self.entrega.id}/calificar/',
+                {'nota': 94, 'retroalimentacion': 'Actualizado sin bloqueo SMTP'},
+                content_type='application/json',
+            )
+        self.assertEqual(res.status_code, 200)
+        self.calificacion.refresh_from_db()
+        self.assertEqual(self.calificacion.nota, 94.0)
+        self.assertEqual(Calificacion.objects.filter(entrega=self.entrega).count(), 1)
+
+    def test_reopen_submission_and_permissions(self):
+        # Docente ajeno no puede reabrir ni editar
+        self.client.force_login(self.user_otro_doc)
+        res_forbidden_edit = self.client.patch(
+            f'/api/calificaciones/{self.calificacion.id}/editar/',
+            {'nota': 50},
+            content_type='application/json',
+        )
+        self.assertEqual(res_forbidden_edit.status_code, 403)
+
+        res_forbidden_reopen = self.client.post(f'/api/entregas/{self.entrega.id}/reabrir/')
+        self.assertEqual(res_forbidden_reopen.status_code, 403)
+
+        # Docente titular sí puede reabrir
+        self.client.force_login(self.user_doc)
+        res_reopen = self.client.post(f'/api/entregas/{self.entrega.id}/reabrir/')
+        self.assertEqual(res_reopen.status_code, 200)
+        self.entrega.refresh_from_db()
+        self.assertEqual(self.entrega.estado, 'EN_REVISION')
+

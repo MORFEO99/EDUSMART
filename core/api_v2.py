@@ -413,7 +413,11 @@ def api_consultar_invitacion(request, espacio_id):
 
 
 
-    espacio = get_object_or_404(Espacio, id=espacio_id, docente=user.perfil_docente)
+    from .calculo_academico import verificar_permiso_docente
+    espacio = get_object_or_404(Espacio, id=espacio_id)
+    permiso_ok, err_msg = verificar_permiso_docente(user, espacio=espacio)
+    if not permiso_ok:
+        return Response({'error': err_msg or 'No tiene permiso para acceder a este espacio.'}, status=status.HTTP_403_FORBIDDEN)
 
     inv = InvitacionEspacio.objects.filter(espacio=espacio, estado='ACTIVO').first()
 
@@ -497,7 +501,11 @@ def api_regenerar_invitacion(request, espacio_id):
 
 
 
-    espacio = get_object_or_404(Espacio, id=espacio_id, docente=user.perfil_docente)
+    from .calculo_academico import verificar_permiso_docente
+    espacio = get_object_or_404(Espacio, id=espacio_id)
+    permiso_ok, err_msg = verificar_permiso_docente(user, espacio=espacio)
+    if not permiso_ok:
+        return Response({'error': err_msg or 'No tiene permiso para acceder a este espacio.'}, status=status.HTTP_403_FORBIDDEN)
 
     InvitacionEspacio.objects.filter(espacio=espacio, estado='ACTIVO').update(estado='DESACTIVADO')
 
@@ -559,7 +567,11 @@ def api_desactivar_invitacion(request, espacio_id):
 
 
 
-    espacio = get_object_or_404(Espacio, id=espacio_id, docente=user.perfil_docente)
+    from .calculo_academico import verificar_permiso_docente
+    espacio = get_object_or_404(Espacio, id=espacio_id)
+    permiso_ok, err_msg = verificar_permiso_docente(user, espacio=espacio)
+    if not permiso_ok:
+        return Response({'error': err_msg or 'No tiene permiso para acceder a este espacio.'}, status=status.HTTP_403_FORBIDDEN)
 
     updated = InvitacionEspacio.objects.filter(espacio=espacio, estado='ACTIVO').update(estado='DESACTIVADO')
 
@@ -789,7 +801,11 @@ def api_tareas_espacio(request, espacio_id):
 
 
 
-    espacio = get_object_or_404(Espacio, id=espacio_id, docente=user.perfil_docente)
+    from .calculo_academico import verificar_permiso_docente
+    espacio = get_object_or_404(Espacio, id=espacio_id)
+    permiso_ok, err_msg = verificar_permiso_docente(user, espacio=espacio)
+    if not permiso_ok:
+        return Response({'error': err_msg or 'No tiene permiso para acceder a este espacio.'}, status=status.HTTP_403_FORBIDDEN)
 
 
 

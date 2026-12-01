@@ -1,45 +1,16 @@
-// EditCalificacion.jsx
-// Página dedicada a editar una calificación existente.
-// Se accede mediante una ruta como /docente/calificacion/:id (el enrutado se define fuera de este archivo).
-
-import React, { useState, useEffect } from "react";
-import { useParams, useNavigate } from "react-router-dom";
-import { Modal, Alert, Loading } from "../components";
-import { RefreshCw, Award, History } from "lucide-react";
+import React, { useState } from "react";
+import { Modal, Alert } from "../components";
+import { Award, History } from "lucide-react";
 import { teacherAPI } from "../api";
 import HistorialCalificacionesModal from "../components/HistorialCalificacionesModal";
 
-export default function EditCalificacion() {
-  const { id } = useParams(); // calificacionId
-  const navigate = useNavigate();
-
-  const [calificacion, setCalificacion] = useState(null);
-  const [nota, setNota] = useState("");
-  const [retro, setRetro] = useState("");
-  const [motivo, setMotivo] = useState("");
-  const [loading, setLoading] = useState(true);
+export default function EditCalificacion({ calificacionId, initialNota = "", initialRetro = "", onClose, onSaved }) {
+  const [nota, setNota] = useState(initialNota !== null && initialNota !== undefined ? String(initialNota) : "");
+  const [retro, setRetro] = useState(initialRetro || "");
+  const [motivo, setMotivo] = useState("Corrección y reevaluación docente");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [showHist, setShowHist] = useState(false);
-
-  // Cargar datos de la calificación al montar
-  useEffect(() => {
-    if (!id) return;
-    setLoading(true);
-    // Obtener datos de la calificación
-    teacherAPI
-      .historialCalificaciones({ calificacion_id: id }) // sólo para validar permiso; el endpoint devuelve historial
-      .then(() => fetch(`/api/calificaciones/${id}/`))
-      .then((res) => res.json())
-      .then((c) => {
-        setCalificacion(c);
-        setNota(c.nota != null ? c.nota : "");
-        setRetro(c.retroalimentacion || "");
-        setMotivo(c.motivo || "");
-      })
-      .catch((e) => setError(e.message || "Error al cargar la calificación"))
-      .finally(() => setLoading(false));
-  }, [id]);
 
   const handleSave = async (e) => {
     e.preventDefault();
@@ -51,12 +22,13 @@ export default function EditCalificacion() {
     setSaving(true);
     setError("");
     try {
-      await teacherAPI.editarCalificacion(id, {
+      const res = await teacherAPI.editarCalificacion(calificacionId, {
         nota: val,
         retroalimentacion: retro,
         motivo: motivo.trim() || "Actualización de calificación",
       });
-      navigate(-1); // volver a la lista anterior
+      onSaved?.(res);
+      onClose?.();
     } catch (err) {
       setError(err.message || "Error al guardar la calificación.");
     } finally {
@@ -64,20 +36,12 @@ export default function EditCalificacion() {
     }
   };
 
-  if (loading) {
-    return <Loading text="Cargando calificación..." />;
-  }
-
-  if (error) {
-    return <Alert type="error" onClose={() => setError("")}>{error}</Alert>;
-  }
-
   return (
-    <Modal open={true} onClose={() => navigate(-1)} title="Modificar Calificación">
+    <Modal open={true} onClose={onClose} title="Evaluación y Retroalimentación Pedagógica">
       <form onSubmit={handleSave}>
         {error && <Alert type="error" onClose={() => setError("")}>{error}</Alert>}
         <div className="form-group">
-          <label className="form-label" style={{ fontWeight: 700 }}>Calificación (0‑100)</label>
+          <label className="form-label" style={{ fontWeight: 700 }}>Calificación (0-100)</label>
           <input
             className="form-control"
             type="number"
@@ -94,10 +58,10 @@ export default function EditCalificacion() {
           <input
             className="form-control"
             type="text"
-            placeholder="Ej: Corrección de cálculo, nueva rúbrica…"
+            maxLength={500}
+            placeholder="Ej: Corrección de cálculo, nueva rúbrica..."
             value={motivo}
-            onChange={(e) => setMotivo(e.target.value)}
-            required
+            onChange={(e) => setMotivo(e.target.value.slice(0, 500))}
           />
         </div>
         <div className="form-group" style={{ marginTop: 12 }}>
@@ -111,19 +75,19 @@ export default function EditCalificacion() {
           />
         </div>
         <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 20 }}>
-          <button type="button" className="btn btn-outline" onClick={() => navigate(-1)}>
+          <button type="button" className="btn btn-outline" onClick={onClose}>
             Cancelar
-          </button>
-          <button type="submit" className="btn btn-primary" disabled={saving} style={{ background: "#1E3A8A", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <Award size={14} />{saving ? " Guardando..." : " Guardar cambios"}
           </button>
           <button type="button" className="btn btn-secondary" onClick={() => setShowHist(true)} style={{ background: "#64748B", color: "#FFF" }}>
             <History size={14} /> Historial
           </button>
+          <button type="submit" className="btn btn-primary" disabled={saving} style={{ background: "#1E3A8A", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <Award size={14} />{saving ? " Guardando..." : " Guardar modificación"}
+          </button>
         </div>
       </form>
       {showHist && (
-        <HistorialCalificacionesModal calificacionId={id} onClose={() => setShowHist(false)} />
+        <HistorialCalificacionesModal calificacionId={calificacionId} onClose={() => setShowHist(false)} />
       )}
     </Modal>
   );

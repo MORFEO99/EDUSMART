@@ -3,16 +3,19 @@ mongo_db.py - Gestor de conexion a MongoDB para EduSmart
 Uso: from core.mongo_db import mongo
      mongo.logs.insert_one({...})
 """
+import os
+import time
 from pymongo import MongoClient
 from pymongo.errors import ConnectionFailure, ServerSelectionTimeoutError
 from django.conf import settings
 
 
 class MongoManager:
-    """Singleton para manejar la conexion a MongoDB."""
+    """Singleton para manejar la conexion a MongoDB sin bloquear peticiones si no está activo."""
     _instance = None
     _client = None
     _db = None
+    _last_fail_ts = 0.0
 
     def __new__(cls):
         if cls._instance is None:
@@ -20,17 +23,31 @@ class MongoManager:
         return cls._instance
 
     def connect(self):
-        """Establece la conexion con MongoDB si no existe."""
+        """Establece la conexion con MongoDB si no existe, con cooldown ante fallos."""
         if self._client is None:
+            now_ts = time.monotonic()
+            if self._last_fail_ts and (now_ts - self._last_fail_ts) < 60.0:
+                return None
+            if not getattr(settings, 'DEBUG', True) and not os.environ.get('MONGODB_URI', '').strip():
+                self._last_fail_ts = now_ts
+                return None
+
             mongo_uri = getattr(settings, 'MONGODB_URI', 'mongodb://localhost:27017/')
             mongo_db_name = getattr(settings, 'MONGODB_NAME', 'BD_EDUESMART')
             try:
-                self._client = MongoClient(mongo_uri, serverSelectionTimeoutMS=3000)
+                self._client = MongoClient(
+                    mongo_uri,
+                    serverSelectionTimeoutMS=1000,
+                    connectTimeoutMS=1000,
+                    socketTimeoutMS=1500,
+                )
                 self._client.admin.command('ping')
                 self._db = self._client[mongo_db_name]
-            except (ConnectionFailure, ServerSelectionTimeoutError) as e:
+                self._last_fail_ts = 0.0
+            except Exception as e:
                 self._client = None
                 self._db = None
+                self._last_fail_ts = now_ts
                 print(f"[MongoDB] No se pudo conectar: {e}")
         return self._db
 
