@@ -775,7 +775,8 @@ function CellDetailModal({ estudiante, tarea, cal, onClose, onSaved }) {
   );
 }
 
-export default function ListaExcelDocente({ onNavigate, refreshKey = 0, lastCreatedTask = null }) {
+export default function ListaExcelDocente({ onNavigate, refreshKey = 0, lastCreatedTask = null, mode = 'planilla' }) {
+  const isRosterMode = mode === 'roster';
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -1280,6 +1281,25 @@ export default function ListaExcelDocente({ onNavigate, refreshKey = 0, lastCrea
     });
   }, [cursosDelColegio]);
 
+  // Exportar Lista Simple CSV (solo datos del directorio de estudiantes)
+  const handleExportRosterCSV = () => {
+    if (!materiaActual || !cursoActual || !colegioActual) return;
+    const rows = estudiantesMateria.map((est, idx) => ({
+      '#': idx + 1,
+      'Colegio': colegioActual.colegio_nombre,
+      'Curso': cursoActual.curso_nombre,
+      'Materia': materiaActual.materia_nombre,
+      'Estudiante': est.nombre,
+      'Código RUDE': est.ru,
+      'Email': est.email,
+      'Tutor': est.nombre_tutor || '',
+      'Parentesco': est.relacion_tutor || '',
+      'Teléfono Tutor': est.telefono_tutor || '',
+    }));
+    const filename = `Lista_Estudiantes_${colegioActual.colegio_nombre}_${cursoActual.curso_nombre}_${materiaActual.materia_nombre}.csv`.replace(/\s+/g, '_');
+    downloadCSV(rows, filename);
+  };
+
   // Exportar Excel CSV
   const handleExportCSV = () => {
     if (!materiaActual || !cursoActual || !colegioActual) return;
@@ -1388,7 +1408,9 @@ export default function ListaExcelDocente({ onNavigate, refreshKey = 0, lastCrea
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <SlidersHorizontal size={16} color="#1E3A8A" />
             <span style={{ fontSize: 12, fontWeight: 800, color: '#1E3A8A', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-              Cuaderno Pedagógico Tipo Excel · Selecciona Colegio, Curso y Materia
+              {isRosterMode
+                ? 'Lista de Estudiantes · Selecciona Colegio, Curso y Materia'
+                : 'Cuaderno Pedagógico Tipo Excel · Selecciona Colegio, Curso y Materia'}
             </span>
           </div>
           {colegioActual && cursoActual && materiaActual && (
@@ -1485,7 +1507,7 @@ export default function ListaExcelDocente({ onNavigate, refreshKey = 0, lastCrea
       {/* ══════════════════════════════════════════════════════════
           TARJETAS RESUMEN + ACCESO COMPACTO A REPORTES Y ALERTAS
           ══════════════════════════════════════════════════════════ */}
-      {materiaActual && (
+      {!isRosterMode && materiaActual && (
         <div style={{
           background: '#FFFFFF', padding: '14px 18px', borderRadius: 12,
           border: '1px solid #E2E8F0', display: 'flex', flexDirection: 'column', gap: 12,
@@ -1669,9 +1691,212 @@ export default function ListaExcelDocente({ onNavigate, refreshKey = 0, lastCrea
       )}
 
       {/* ══════════════════════════════════════════════════════════
-          HOJA DE CÁLCULO INTERACTIVA TIPO EXCEL
+          SOLO LISTA DE ESTUDIANTES (DIRECTORIO Y TUTORES)
           ══════════════════════════════════════════════════════════ */}
-      {materiaActual && (
+      {isRosterMode && materiaActual && (
+        <div style={{
+          background: '#FFFFFF', borderRadius: 12, border: '1px solid #CBD5E1',
+          boxShadow: '0 2px 10px rgba(15,23,42,0.05)', overflow: 'hidden'
+        }}>
+          <div style={{
+            padding: '12px 16px', borderBottom: '1px solid #E2E8F0',
+            display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+            flexWrap: 'wrap', gap: 10, background: '#F8FAFC'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <span style={{
+                background: '#EFF6FF', color: '#1E3A8A', border: '1px solid #BFDBFE',
+                padding: '5px 11px', borderRadius: 8, fontSize: 12.5, fontWeight: 800,
+                display: 'inline-flex', alignItems: 'center', gap: 6
+              }}>
+                <Users size={14} /> {estudiantesMateria.length} {estudiantesMateria.length === 1 ? 'estudiante' : 'estudiantes'}
+              </span>
+
+              <div style={{ position: 'relative', width: 250 }}>
+                <Search size={14} style={{ position: 'absolute', left: 9, top: '50%', transform: 'translateY(-50%)', color: '#94A3B8' }} />
+                <input
+                  className="form-control"
+                  placeholder="Buscar por nombre, RUDE o correo..."
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                  style={{ paddingLeft: 29, fontSize: 12, height: 34, borderRadius: 6 }}
+                />
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleExportRosterCSV}
+                style={{ padding: '7px 12px', borderRadius: 7, fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                title="Descargar lista oficial de estudiantes en CSV"
+              >
+                <Download size={14} /> Exportar Lista CSV
+              </button>
+
+              {onNavigate && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => onNavigate('resultados')}
+                  style={{ background: '#1E3A8A', padding: '7px 12px', borderRadius: 7, fontSize: 12, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                >
+                  <ArrowRight size={14} /> Ir a Resultados y Notas
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div style={{ overflowX: 'auto' }}>
+            {(() => {
+              const q = search.trim().toLowerCase();
+              const rosterList = estudiantesMateria.filter(est => !q ||
+                String(est.nombre || '').toLowerCase().includes(q) ||
+                (est.ru && String(est.ru).toLowerCase().includes(q)) ||
+                (est.email && String(est.email).toLowerCase().includes(q))
+              );
+
+              if (rosterList.length === 0) {
+                return (
+                  <div style={{ textAlign: 'center', padding: '40px 20px', color: '#64748B' }}>
+                    <Users size={34} style={{ margin: '0 auto 8px', color: '#CBD5E1', display: 'block' }} />
+                    <p style={{ fontWeight: 600, fontSize: 14 }}>
+                      {estudiantesMateria.length === 0
+                        ? 'Aún no hay estudiantes inscritos en este curso.'
+                        : 'No se encontraron estudiantes con ese criterio de búsqueda.'}
+                    </p>
+                    {search && (
+                      <button className="btn btn-secondary btn-sm" onClick={() => setSearch('')} style={{ marginTop: 8 }}>
+                        Limpiar búsqueda
+                      </button>
+                    )}
+                  </div>
+                );
+              }
+
+              return (
+                <table className="teams-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+                  <thead>
+                    <tr style={{ background: '#F1F5F9', borderBottom: '2px solid #CBD5E1' }}>
+                      <th style={{ width: 48, textAlign: 'center', fontSize: 11, color: '#475569', padding: '10px 8px' }}>#</th>
+                      <th style={{ minWidth: 230, textAlign: 'left', fontSize: 11, color: '#1E40AF', padding: '10px 12px' }}>Estudiante</th>
+                      <th style={{ minWidth: 120, textAlign: 'center', fontSize: 11, color: '#1E40AF', padding: '10px 12px' }}>Código RUDE</th>
+                      <th style={{ minWidth: 165, textAlign: 'left', fontSize: 11, color: '#1E40AF', padding: '10px 12px' }}>Curso / Materia</th>
+                      <th style={{ minWidth: 210, textAlign: 'left', fontSize: 11, color: '#1E40AF', padding: '10px 12px' }}>Padre / Tutor</th>
+                      <th style={{ minWidth: 220, textAlign: 'center', fontSize: 11, color: '#1E40AF', padding: '10px 12px' }}>Contacto / Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rosterList.map((est, rowIdx) => (
+                      <tr key={est.estudiante_id} style={{ borderBottom: '1px solid #E2E8F0', background: rowIdx % 2 === 0 ? '#FFFFFF' : '#F8FAFC' }}>
+                        <td style={{ textAlign: 'center', fontWeight: 700, fontSize: 12, color: '#64748B', padding: '10px 8px' }}>
+                          {rowIdx + 1}
+                        </td>
+                        <td style={{ padding: '10px 12px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <div style={{
+                              width: 34, height: 34, borderRadius: '50%',
+                              background: '#DBEAFE', color: '#1E40AF',
+                              display: 'flex', alignItems: 'center', justifyContent: 'center',
+                              fontSize: 12.5, fontWeight: 800, flexShrink: 0
+                            }}>
+                              {(est.nombre || 'E').charAt(0)}
+                            </div>
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontWeight: 700, fontSize: 13, color: '#0F172A' }}>{est.nombre}</div>
+                              <div style={{ fontSize: 11.5, color: '#64748B' }}>{est.email}</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td style={{ textAlign: 'center', padding: '10px 12px' }}>
+                          <span style={{ fontFamily: 'monospace', fontSize: 11.5, background: '#F1F5F9', padding: '3px 8px', borderRadius: 5, color: '#334155', fontWeight: 700 }}>
+                            {est.ru || '—'}
+                          </span>
+                        </td>
+                        <td style={{ padding: '10px 12px', fontSize: 12, color: '#334155' }}>
+                          <div style={{ fontWeight: 700, color: '#0369A1' }}>{cursoActual?.curso_nombre}</div>
+                          <div style={{ fontSize: 11, color: '#64748B' }}>{materiaActual?.materia_nombre}</div>
+                        </td>
+                        <td style={{ padding: '10px 12px', fontSize: 12 }}>
+                          {est.nombre_tutor || est.telefono_tutor ? (
+                            <div>
+                              <div style={{ fontWeight: 700, color: '#0F172A' }}>
+                                {est.nombre_tutor || 'Tutor registrado'}
+                                {est.relacion_tutor && <span style={{ color: '#64748B', fontWeight: 500 }}> ({est.relacion_tutor})</span>}
+                              </div>
+                              {est.telefono_tutor && (
+                                <div style={{ fontSize: 11, color: '#059669', fontWeight: 600 }}>{est.telefono_tutor}</div>
+                              )}
+                            </div>
+                          ) : (
+                            <span style={{ fontSize: 11.5, color: '#94A3B8', fontStyle: 'italic' }}>Sin tutor registrado</span>
+                          )}
+                        </td>
+                        <td style={{ textAlign: 'center', padding: '10px 12px', whiteSpace: 'nowrap' }}>
+                          <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
+                            {est.whatsapp_url && (
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                style={{ fontSize: 11.5, padding: '4px 9px', color: '#15803D', background: '#DCFCE7', border: '1px solid #86EFAC', fontWeight: 700, borderRadius: 6 }}
+                                onClick={() => window.open(est.whatsapp_url, '_blank')}
+                                title="Enviar mensaje por WhatsApp al tutor"
+                              >
+                                WA
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ fontSize: 11.5, padding: '4px 9px', color: '#7C3AED', background: '#F5F3FF', border: '1px solid #DDD6FE', fontWeight: 700, borderRadius: 6 }}
+                              onClick={() => setContactoTutorTarget({ estudianteId: est.estudiante_id || est.id, nombre: est.nombre })}
+                              title="Registrar o editar datos del tutor"
+                            >
+                              Tutor
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ fontSize: 11.5, padding: '4px 9px', color: '#1E40AF', background: '#EFF6FF', border: '1px solid #BFDBFE', fontWeight: 700, borderRadius: 6, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                              onClick={() => setReportStudentTarget({
+                                id: est.estudiante_id,
+                                nombre_completo: est.nombre,
+                                nombre: est.nombre,
+                                email: est.email,
+                                matricula: est.ru,
+                                telefono: est.telefono,
+                                telefono_tutor: est.telefono_tutor,
+                                nombre_tutor: est.nombre_tutor,
+                                relacion_tutor: est.relacion_tutor,
+                                tareas_entregadas: est.tareas_entregadas,
+                                tareas_asignadas: est.total_tareas,
+                                tareas_pendientes: est.tareas_pendientes,
+                                porcentaje_cumplimiento: est.porcentaje_cumplimiento,
+                                promedio: est.promedio || 0,
+                                estado_academico: est.estado_academico,
+                                riesgo_academico: est.en_riesgo,
+                              })}
+                              title="Enviar mensaje o comunicado al estudiante"
+                            >
+                              <Send size={11} /> Mensaje
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════════════════════
+          HOJA DE CÁLCULO INTERACTIVA TIPO EXCEL (EN RESULTADOS Y NOTAS)
+          ══════════════════════════════════════════════════════════ */}
+      {!isRosterMode && materiaActual && (
         <div style={{
           background: '#FFFFFF', borderRadius: 12, border: '1px solid #CBD5E1',
           boxShadow: '0 2px 10px rgba(15,23,42,0.05)', overflow: 'hidden'

@@ -29,6 +29,69 @@ import ListaExcelDocente from './pages/ListaExcelDocente';
 import StudentPracticeView from './pages/StudentPracticeView';
 import StudentAcademicProgressView from './pages/StudentAcademicProgressView';
 
+function TeacherResultadosYNotasPage({ onNavigate, refreshKey, lastCreatedTask }) {
+  const [subVista, setSubVista] = useState('planilla'); // 'planilla' | 'boletines'
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10,
+        background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: 10, padding: '8px 14px'
+      }}>
+        <div style={{ display: 'inline-flex', background: '#F1F5F9', padding: 3, borderRadius: 8, gap: 4 }}>
+          <button
+            type="button"
+            onClick={() => setSubVista('planilla')}
+            style={{
+              padding: '6px 14px', borderRadius: 6, border: 'none', cursor: 'pointer',
+              fontSize: 12.5, fontWeight: 700,
+              background: subVista === 'planilla' ? '#1E3A8A' : 'transparent',
+              color: subVista === 'planilla' ? '#FFFFFF' : '#475569'
+            }}
+          >
+            Cuaderno de Notas y Tareas (Excel)
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubVista('boletines')}
+            style={{
+              padding: '6px 14px', borderRadius: 6, border: 'none', cursor: 'pointer',
+              fontSize: 12.5, fontWeight: 700,
+              background: subVista === 'boletines' ? '#1E3A8A' : 'transparent',
+              color: subVista === 'boletines' ? '#FFFFFF' : '#475569'
+            }}
+          >
+            Boletines Trimestrales, Analítica y Auditoría
+          </button>
+        </div>
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          onClick={() => onNavigate('lista-excel')}
+          style={{ fontSize: 12, padding: '5px 12px' }}
+        >
+          Ver Lista de Estudiantes
+        </button>
+      </div>
+
+      {subVista === 'planilla' ? (
+        <ListaExcelDocente
+          mode="planilla"
+          onNavigate={onNavigate}
+          refreshKey={refreshKey}
+          lastCreatedTask={lastCreatedTask}
+        />
+      ) : (
+        <TeacherGradebookView
+          onNavigate={onNavigate}
+          embedded={true}
+          onOpenPlanilla={() => setSubVista('planilla')}
+        />
+      )}
+    </div>
+  );
+}
+
 // ============================================================
 // PAGE TITLES
 // ============================================================
@@ -47,11 +110,11 @@ const PAGE_TITLES = {
   'evaluaciones-ia':        ['Evaluaciones IA',            'Generación automática de evaluaciones por tema y avance curricular'],
   'crear-tarea':            ['Nueva Tarea',                'Publicación de actividades para cursos'],
   'entregas':               ['Entregas',                   'Revisión y calificación de trabajos recibidos'],
-  'resultados':             ['Resultados y Notas',         'Libro oficial de notas y evaluaciones'],
-  'calificaciones':         ['Calificaciones',             'Libro oficial de notas y evaluaciones'],
+  'resultados':             ['Resultados y Notas',         'Cuaderno pedagógico tipo Excel, tareas por trimestre y boletines'],
+  'calificaciones':         ['Calificaciones',             'Cuaderno pedagógico tipo Excel, tareas por trimestre y boletines'],
   'seguimiento':            ['Seguimiento de Alumnos',     'Monitoreo integral del desempeño estudiantil'],
   'reportes':               ['Reportes',                   'Análisis institucional de rendimiento académico'],
-  'lista-excel':            ['Lista de Estudiantes',       'Registro académico por colegio, curso y materia'],
+  'lista-excel':            ['Lista de Estudiantes',       'Directorio de estudiantes y contacto de tutores por curso y materia'],
   'retos':                  ['Retos Gamificados',          'Desafíos de aprendizaje y recompensas con IA'],
 
   // ── ESTUDIANTE ───────────────────────────────────────────
@@ -281,7 +344,13 @@ export default function App() {
 
         case 'resultados':
         case 'calificaciones':
-          return <TeacherGradebookView onNavigate={handleNavigate} />;
+          return (
+            <TeacherResultadosYNotasPage
+              onNavigate={handleNavigate}
+              refreshKey={taskSyncVersion}
+              lastCreatedTask={lastCreatedTask}
+            />
+          );
 
         case 'seguimiento':
           return <TeacherStudentsView onNavigate={handleNavigate} />;
@@ -290,7 +359,7 @@ export default function App() {
           return <TeacherReportsView onNavigate={handleNavigate} />;
 
         case 'lista-excel':
-          return <ListaExcelDocente onNavigate={handleNavigate} refreshKey={taskSyncVersion} lastCreatedTask={lastCreatedTask} />;
+          return <ListaExcelDocente mode="roster" onNavigate={handleNavigate} refreshKey={taskSyncVersion} />;
 
         // ── PERFIL ───────────────────────────────────────────
         case 'mi-perfil':
@@ -363,7 +432,7 @@ export default function App() {
             setShowTeacherCreate(false);
             setLastCreatedTask(res?.tarea || null);
             setTaskSyncVersion(v => v + 1);
-            if (section !== 'lista-excel' && section !== 'mis-tareas' && section !== 'tareas') {
+            if (section !== 'resultados' && section !== 'calificaciones' && section !== 'mis-tareas' && section !== 'tareas') {
               setSection('mis-tareas');
             }
           }}

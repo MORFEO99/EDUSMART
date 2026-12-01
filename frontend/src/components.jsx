@@ -5,7 +5,7 @@ import {
   Clock, Award, MessageSquare, AlertCircle, AlertTriangle, UploadCloud,
   Download, Eye, Share2, Layers, BookOpen, Code, Database, Cpu, Menu,
   CheckCircle2, ArrowRight, Building, Inbox, BarChart2, Search, Sparkles, Target,
-  FileSpreadsheet, GraduationCap, School, Trophy, Settings, UsersRound, Calculator
+  FileSpreadsheet, GraduationCap, School, Trophy, Settings, UsersRound, Calculator, Users
 } from 'lucide-react';
 
 // ============================================================
@@ -74,10 +74,10 @@ export function Sidebar({ user, activeSection, onNavigate, onLogout, notifCount 
         { id: 'tareas',          label: 'Tareas',                 icon: CheckSquare },
         { id: 'evaluaciones-ia', label: 'Evaluaciones IA',        icon: Sparkles },
         { id: 'entregas',        label: 'Entregas',               icon: Inbox },
-        { id: 'resultados',      label: 'Resultados y Notas',     icon: BarChart2 },
+        { id: 'resultados',      label: 'Resultados y Notas',     icon: FileSpreadsheet },
         { id: 'seguimiento',     label: 'Seguimiento Alumnos',    icon: UsersRound },
         { id: 'reportes',        label: 'Reportes',               icon: FileText },
-        { id: 'lista-excel',     label: 'Lista Estudiantes',      icon: FileSpreadsheet },
+        { id: 'lista-excel',     label: 'Lista Estudiantes',      icon: Users },
       ]
     },
   ];

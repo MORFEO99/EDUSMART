@@ -3360,7 +3360,7 @@ function DocenteHierarchySelectorBar({
   );
 }
 
-export function TeacherGradebookView({ onNavigate }) {
+export function TeacherGradebookView({ onNavigate, embedded = false, onOpenPlanilla = null }) {
   const {
     colegios, colegioActual, cursoActual, materiaActual,
     selectedMateriaId, selectCombo,
@@ -3462,7 +3462,7 @@ export function TeacherGradebookView({ onNavigate }) {
   };
 
   return (
-    <div style={{ display: 'flex', minHeight: 'calc(100vh - 64px)', background: '#F8FAFC', flexWrap: 'wrap' }}>
+    <div style={{ display: 'flex', minHeight: embedded ? 'auto' : 'calc(100vh - 64px)', background: '#F8FAFC', flexWrap: 'wrap' }}>
       <TeamsHierarchyLeftRail
         colegios={colegios}
         selectedMateriaId={selectedMateriaId}
@@ -3550,10 +3550,10 @@ export function TeacherGradebookView({ onNavigate }) {
               </button>
             )}
 
-            {onNavigate && (
+            {(onOpenPlanilla || onNavigate) && (
               <button
                 className="btn btn-primary btn-sm"
-                onClick={() => onNavigate('lista-excel')}
+                onClick={() => (onOpenPlanilla ? onOpenPlanilla() : onNavigate('resultados'))}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, height: 34, background: '#1E3A8A', fontWeight: 700 }}
               >
                 <FileSpreadsheet size={13} /> Ir a Planilla Excel
